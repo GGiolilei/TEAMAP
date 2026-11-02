@@ -15,10 +15,9 @@ class LobbyMembershipController extends Controller
     {
         $user = auth()->user();
 
-        // INVENTORY CHECK: Reject if applicant hasn't dropped their CV Scroll
         if (!$user->profile || !$user->profile->cv_path) {
             return redirect()->back()
-                ->with('error', 'You must upload your CV in Profile settings before requesting to join this lobby.')
+                ->with('error', 'Anda belum mengunggah CV. Unggah CV terlebih dahulu sebelum mengajukan diri untuk bergabung ke lobby.')
                 ->with('cv_required', true);
         }
 
