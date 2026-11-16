@@ -192,11 +192,6 @@
     @if(session('error'))
         <div role="alert" class="rounded-2xl border border-red-500/25 bg-red-500/10 px-5 py-4 text-sm text-red-700">
             <p class="font-semibold">{{ session('error') }}</p>
-            @if(session('cv_required'))
-                <a href="{{ route('profile.edit') }}" class="mt-2 inline-flex font-bold underline underline-offset-2 hover:text-red-900">
-                    Buka profil untuk mengunggah CV
-                </a>
-            @endif
         </div>
     @endif
 
@@ -251,7 +246,9 @@
             @forelse($items as $lobby)
                 @php
                     $isOwner  = $lobby->owner_id === auth()->id();
-                    $isMember = $lobby->members->contains(auth()->id());
+                    $membershipStatus = $lobby->members->firstWhere('id', auth()->id())?->pivot?->status;
+                    $isMember = $membershipStatus === 'accepted';
+                    $isPending = $membershipStatus === 'pending';
                     $isClosest = $lobby->id === $closestId;
                     $pct      = $lobby->match_percent;
                     $tone     = $lobby->id % 4;
@@ -278,7 +275,11 @@
                             <span class="absolute right-4 top-4 z-[1] rounded-full bg-(--warning-bg) px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-(--warning) ring-1 ring-inset ring-(--warning)/25">
                                 👑 Owner
                             </span>
-                        @elseif($isAcceptedMember)
+                        @elseif($isPending)
+                            <span class="absolute right-4 top-4 z-[1] rounded-full bg-(--warning-bg) px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-(--warning) ring-1 ring-inset ring-(--warning)/25">
+                                Pending
+                            </span>
+                        @elseif($isMember)
                             <span class="absolute right-4 top-4 z-[1] rounded-full bg-(--success-bg) px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-(--success) ring-1 ring-inset ring-(--success)/25">
                                 ✓ Joined
                             </span>
@@ -334,10 +335,6 @@
                                 <a href="{{ route('chat.index', $lobby->id) }}" class="l-btn l-btn-primary !min-h-10 shrink-0 !px-4">
                                     Open Chat →
                                 </a>
-                            @elseif($isPendingMember)
-                                <span class="l-btn l-btn-ghost !min-h-10 shrink-0 !px-4 cursor-default" aria-label="Join request pending">
-                                    Request Pending
-                                </span>
                             @else
                                 <form action="{{ route('lobby.join', $lobby->id) }}" method="POST" class="m-0 shrink-0">
                                     @csrf

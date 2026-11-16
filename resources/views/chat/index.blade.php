@@ -216,7 +216,7 @@
                     </h3>
                     <div class="max-h-64 space-y-2 overflow-y-auto pr-1">
                         @foreach($lobby->members as $member)
-                            <div class="flex items-center justify-between gap-3 rounded-xl border border-(--border) bg-(--bg) p-2.5">
+                            <div class="group/row flex items-center justify-between gap-3 rounded-xl border border-(--border) bg-(--bg) p-2.5">
                                 <div class="flex min-w-0 items-center gap-3">
                                     <div class="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-xs font-bold uppercase {{ $member->id == 2 ? 'bg-(--info-bg) text-(--info)' : 'bg-(--bubble-me) text-(--black)' }}">
                                         {{ substr($member->name, 0, 2) }}
@@ -232,7 +232,18 @@
                                         </p>
                                     </div>
                                 </div>
-                                <span class="h-2.5 w-2.5 shrink-0 rounded-full {{ $member->id == 2 ? 'bg-(--info) shadow-[0_0_0_3px_var(--info-bg)]' : 'bg-(--success) shadow-[0_0_0_3px_var(--success-bg)]' }}"></span>
+                                <div class="flex shrink-0 items-center gap-1.5">
+                                    {{-- Report Button --}}
+                                    @if($member->id !== auth()->id())
+                                        <button type="button"
+                                                onclick="openReportModal('{{ $member->id }}', {{ \Illuminate\Support\Js::from($member->name) }})"
+                                                title="Report user" aria-label="Report {{ $member->name }}"
+                                                class="grid h-8 w-8 place-items-center rounded-lg text-(--muted) opacity-70 transition hover:bg-(--error-bg) hover:text-(--error) hover:opacity-100 focus-visible:opacity-100 lg:opacity-0 lg:group-hover/row:opacity-100">
+                                            <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 21V4m0 0h11l-1.5 3.5L16 11H5" /></svg>
+                                        </button>
+                                    @endif
+                                    <span class="h-2.5 w-2.5 shrink-0 rounded-full {{ $member->id == 2 ? 'bg-(--info) shadow-[0_0_0_3px_var(--info-bg)]' : 'bg-(--success) shadow-[0_0_0_3px_var(--success-bg)]' }}"></span>
+                                </div>
                             </div>
                         @endforeach
                     </div>
@@ -272,14 +283,22 @@
 
                 <div class="flex shrink-0 items-center gap-2">
                     {{-- Task Board Link Button --}}
-                    <a href="{{ route('task.index') }}" aria-label="Task Board"
-                       class="inline-flex h-11 items-center gap-1.5 rounded-xl border border-(--border) bg-(--surface) px-3 text-sm font-semibold text-(--text) transition hover:bg-(--hover) active:scale-95 sm:px-3.5">
-                        <svg class="h-4 w-4 text-(--text-2)" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
-                        </svg>
-                        <span class="hidden sm:inline lg:hidden">Tasks</span>
-                        <span class="hidden lg:inline">Task Board</span>
-                    </a>
+@php
+    $targetLobby = $lobby 
+        ?? auth()->user()?->lobbies()->first() 
+        ?? auth()->user()?->ownedLobbies()->first();
+@endphp
+
+@if($targetLobby)
+    <a href="{{ route('task.index', $targetLobby->id) }}" aria-label="Task Board"
+       class="inline-flex h-11 items-center gap-1.5 rounded-xl border border-(--border) bg-(--surface) px-3 text-sm font-semibold text-(--text) transition hover:bg-(--hover) active:scale-95 sm:px-3.5">
+        <svg class="h-4 w-4 text-(--text-2)" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
+        </svg>
+        <span class="hidden sm:inline lg:hidden">Tasks</span>
+        <span class="hidden lg:inline">Task Board</span>
+    </a>
+@endif
 
                     @if($currentChannel)
                         <a href="{{ route('chat.huddle', ['channel' => $currentChannel->id]) }}"
