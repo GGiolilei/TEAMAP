@@ -153,6 +153,24 @@
 
 <div class="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 pb-14 sm:px-6 lg:px-8 lg:py-8">
 
+    @if(session('success') || session('error'))
+        <div class="space-y-2" role="status" aria-live="polite">
+            @if(session('success'))
+                <div class="rounded-2xl border border-[var(--success)]/20 bg-[var(--success-bg)] px-4 py-3 text-sm font-medium text-[var(--success)]">
+                    {{ session('success') }}
+                </div>
+            @endif
+            @if(session('error'))
+                <div class="rounded-2xl border border-[var(--error)]/20 bg-[var(--error-bg)] px-4 py-3 text-sm font-medium text-[var(--error)]">
+                    {{ session('error') }}
+                    @if(session('cv_required'))
+                        <a href="{{ route('profile.edit') }}" class="ml-1 font-bold underline underline-offset-2">Upload CV in profile</a>
+                    @endif
+                </div>
+            @endif
+        </div>
+    @endif
+
     {{-- HEADER --}}
     <section class="fade-up flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -313,14 +331,10 @@
                                 <span class="text-sm text-(--text-2)"><span class="font-bold tabular-nums text-(--text)">{{ $lobby->members->count() }}</span> members</span>
                             </div>
 
-                            @if($isOwner || $isMember)
+                            @if($isOwner || $isAcceptedMember)
                                 <a href="{{ route('chat.index', $lobby->id) }}" class="l-btn l-btn-primary !min-h-10 shrink-0 !px-4">
                                     Open Chat →
                                 </a>
-                            @elseif($isPending)
-                                <button type="button" disabled class="l-btn l-btn-ghost !min-h-10 shrink-0 !px-4 cursor-not-allowed opacity-60">
-                                    Pending
-                                </button>
                             @else
                                 <form action="{{ route('lobby.join', $lobby->id) }}" method="POST" class="m-0 shrink-0">
                                     @csrf
