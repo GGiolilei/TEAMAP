@@ -8,15 +8,19 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('profiles', function (Blueprint $table) {
-            $table->dropColumn('cv_path');
-        });
+        if (! Schema::hasColumn('profiles', 'cv_path')) {
+            Schema::table('profiles', function (Blueprint $table) {
+                $table->string('cv_path')->nullable();
+            });
+        }
     }
 
     public function down(): void
     {
-        Schema::table('profiles', function (Blueprint $table) {
-            $table->string('cv_path')->nullable();
-        });
+        if (! Schema::hasColumn('profiles', 'cv_path')) {
+            Schema::table('profiles', function (Blueprint $table) {
+                $table->string('cv_path')->nullable();
+            });
+        }
     }
 };

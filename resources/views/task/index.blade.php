@@ -126,10 +126,10 @@
                         <span class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-(--text-2)">
                             <span class="h-2 w-2 rounded-full bg-(--info)"></span> In Progress
                         </span>
-                        <span id="count-progress" class="rounded-full bg-(--info-bg) px-2.5 py-0.5 font-mono text-xs font-bold text-(--info)">{{ collect($lobby->tasks)->where('status', 'progress')->count() }}</span>
+                        <span id="count-in_progress" class="rounded-full bg-(--info-bg) px-2.5 py-0.5 font-mono text-xs font-bold text-(--info)">{{ collect($lobby->tasks)->where('status', 'in_progress')->count() }}</span>
                     </div>
-                    <div id="col-progress" class="min-h-[250px] flex-1 space-y-3 rounded-xl transition-colors duration-150" ondragover="allowColumnDrop(event)" ondragleave="leaveColumnDrop(event)" ondrop="dropTaskOnColumn(event, 'progress')">
-                        @foreach(collect($lobby->tasks)->where('status', 'progress') as $task)
+                    <div id="col-in_progress" class="min-h-[250px] flex-1 space-y-3 rounded-xl transition-colors duration-150" ondragover="allowColumnDrop(event)" ondragleave="leaveColumnDrop(event)" ondrop="dropTaskOnColumn(event, 'in_progress')">
+                        @foreach(collect($lobby->tasks)->where('status', 'in_progress') as $task)
                             @include('task.card', ['task' => $task])
                         @endforeach
                     </div>
@@ -300,7 +300,7 @@
         }
 
         function updateColumnCounters() {
-            ['todo', 'progress', 'done'].forEach(status => {
+            ['todo', 'in_progress', 'done'].forEach(status => {
                 const column = document.getElementById(`col-${status}`);
                 const counter = document.getElementById(`count-${status}`);
                 if (column && counter) {

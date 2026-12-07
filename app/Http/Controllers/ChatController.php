@@ -23,7 +23,7 @@ class ChatController extends Controller
                 ->exists();
 
             if (!$isAccepted) {
-                return redirect()->route('dashboard')->with('error', 'Access Denied: You must be an approved team member to access this chat workspace.');
+                return redirect()->route('dashboard')->with('warning', 'Access Denied: You must be an approved team member to access this chat workspace.');
             }
         }
 

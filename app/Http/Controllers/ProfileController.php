@@ -3,10 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Models\Interest;
+use App\Models\Portfolio;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Redirect;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class ProfileController extends Controller
@@ -22,9 +25,73 @@ class ProfileController extends Controller
         return view('profile.edit', [
             'user' => $request->user(),
             'profile' => $profile,
+            'portfolios' => $request->user()->portfolios()->latest()->get(),
             'allInterests' => $allInterests,
             'userInterests' => $request->user()->interests()->pluck('interests.id')->toArray(),
         ]);
+    }
+
+    public function storePortfolios(Request $request): RedirectResponse
+    {
+        $items = $request->input('portfolios', []);
+        $items = is_array($items) ? $items : [];
+        $rules = [
+            'portfolios' => ['required', 'array', 'min:1'],
+            'portfolios.*' => ['required', 'array'],
+        ];
+
+        foreach ($items as $index => $item) {
+            $item = is_array($item) ? $item : [];
+            $rules["portfolios.$index.title"] = ['required', 'string', 'max:255'];
+            $rules["portfolios.$index.type"] = ['required', Rule::in(['pdf', 'github'])];
+            $rules["portfolios.$index.file"] = ['nullable', 'file', 'mimes:pdf', 'max:10240'];
+            $rules["portfolios.$index.github_url"] = [
+                'nullable',
+                'url',
+                'regex:/^https?:\/\/(www\.)?github\.com\/.+$/i',
+                'max:2048',
+            ];
+
+            if (($item['type'] ?? null) === 'pdf') {
+                $rules["portfolios.$index.file"][] = 'required';
+            } elseif (($item['type'] ?? null) === 'github') {
+                $rules["portfolios.$index.github_url"][] = 'required';
+            }
+        }
+
+        $validated = $request->validate($rules);
+        $user = $request->user();
+
+        foreach ($validated['portfolios'] as $index => $item) {
+            $portfolioData = [
+                'title' => $item['title'],
+                'type' => $item['type'],
+            ];
+
+            if ($item['type'] === 'pdf') {
+                $portfolioData['file_path'] = $request->file("portfolios.$index.file")
+                    ->store('portfolios', 'public');
+            } else {
+                $portfolioData['github_url'] = $item['github_url'];
+            }
+
+            $user->portfolios()->create($portfolioData);
+        }
+
+        return Redirect::route('profile.edit')->with('success', 'Portfolios added successfully.');
+    }
+
+    public function destroyPortfolio(Request $request, Portfolio $portfolio): RedirectResponse
+    {
+        abort_unless($portfolio->user_id === $request->user()->id, 404);
+
+        if ($portfolio->file_path) {
+            Storage::disk('public')->delete($portfolio->file_path);
+        }
+
+        $portfolio->delete();
+
+        return Redirect::route('profile.edit')->with('success', 'Portfolio removed successfully.');
     }
 
     public function update(Request $request): RedirectResponse

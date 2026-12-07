@@ -61,7 +61,7 @@ class TaskController extends Controller
         $validated = $request->validate([
             'title'    => 'sometimes|string|max:255',
             'user_id'  => 'sometimes|exists:users,id',
-            'status'   => 'sometimes|string|in:todo,progress,done',
+            'status'   => 'sometimes|string|in:todo,in_progress,done',
             'date'     => 'sometimes|nullable|date',
             'due_date' => 'sometimes|nullable|date',
         ]);
@@ -97,7 +97,7 @@ class TaskController extends Controller
     {
         // Validate matching your exact database enum options
         $validated = $request->validate([
-            'status' => 'required|in:todo,progress,done',
+            'status' => 'required|in:todo,in_progress,done',
         ]);
 
         $task->update([

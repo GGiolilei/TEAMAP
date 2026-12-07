@@ -120,6 +120,42 @@
             </main>
         </div>
 
+        @if(session('warning'))
+            <div id="chat-access-warning-modal" class="fixed inset-0 z-[90] flex items-center justify-center bg-(--black)/40 p-4 backdrop-blur-sm" role="alertdialog" aria-modal="true" aria-labelledby="chat-access-warning-title" aria-describedby="chat-access-warning-message">
+                <button type="button" class="absolute inset-0 h-full w-full cursor-default" aria-label="Close warning" onclick="closeChatAccessWarning()"></button>
+                <div class="report-panel relative w-full max-w-md rounded-3xl border border-(--border) bg-(--surface) p-6 shadow-2xl">
+                    <div class="mb-5 flex items-start gap-3">
+                        <div class="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-(--warning-bg) text-(--warning)">
+                            <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.7 3.86a2 2 0 0 0-3.4 0Z" />
+                            </svg>
+                        </div>
+                        <div>
+                            <h2 id="chat-access-warning-title" class="text-lg font-bold tracking-tight text-(--black)">Chat access denied</h2>
+                            <p id="chat-access-warning-message" class="mt-1 text-sm leading-relaxed text-(--text-2)">{{ session('warning') }}</p>
+                        </div>
+                    </div>
+                    <div class="flex justify-end">
+                        <button id="chat-access-warning-close" type="button" onclick="closeChatAccessWarning()" class="rounded-xl bg-(--btn) px-4 py-2.5 text-sm font-semibold text-black transition hover:bg-(--black-2)">
+                            Got it
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <script>
+                function closeChatAccessWarning() {
+                    document.getElementById('chat-access-warning-modal')?.remove();
+                    document.body.style.overflow = '';
+                }
+
+                document.body.style.overflow = 'hidden';
+                document.addEventListener('keydown', function (event) {
+                    if (event.key === 'Escape') closeChatAccessWarning();
+                });
+                document.getElementById('chat-access-warning-close')?.focus();
+            </script>
+        @endif
+
         {{-- USER REPORT MODAL (bottom sheet on mobile) --}}
         <div id="report-user-modal" class="fixed inset-0 z-[80] flex hidden items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="report-title">
             <div class="absolute inset-0 bg-(--black)/40 backdrop-blur-sm" onclick="closeReportModal()"></div>

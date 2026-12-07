@@ -67,6 +67,61 @@ class ProfileTest extends TestCase
         Storage::disk('public')->assertExists($user->fresh()->profile->avatar_path);
     }
 
+    public function test_user_can_add_multiple_pdf_and_github_portfolios(): void
+    {
+        Storage::fake('public');
+        $user = User::factory()->create();
+
+        $response = $this
+            ->actingAs($user)
+            ->post(route('profile.portfolios.store'), [
+                'portfolios' => [
+                    [
+                        'title' => 'Project PDF',
+                        'type' => 'pdf',
+                        'file' => UploadedFile::fake()->create('project.pdf', 100, 'application/pdf'),
+                    ],
+                    [
+                        'title' => 'Project Repository',
+                        'type' => 'github',
+                        'github_url' => 'https://github.com/example/project',
+                    ],
+                ],
+            ]);
+
+        $response->assertSessionHasNoErrors()->assertRedirect('/profile');
+        $this->assertDatabaseCount('portfolios', 2);
+
+        $pdfPortfolio = $user->portfolios()->where('type', 'pdf')->firstOrFail();
+        Storage::disk('public')->assertExists($pdfPortfolio->file_path);
+        $this->assertDatabaseHas('portfolios', [
+            'user_id' => $user->id,
+            'title' => 'Project Repository',
+            'github_url' => 'https://github.com/example/project',
+        ]);
+    }
+
+    public function test_user_can_remove_their_pdf_portfolio_and_file(): void
+    {
+        Storage::fake('public');
+        $user = User::factory()->create();
+        $path = UploadedFile::fake()->create('project.pdf', 100, 'application/pdf')
+            ->store('portfolios', 'public');
+        $portfolio = $user->portfolios()->create([
+            'title' => 'Project PDF',
+            'type' => 'pdf',
+            'file_path' => $path,
+        ]);
+
+        $response = $this
+            ->actingAs($user)
+            ->delete(route('profile.portfolios.destroy', $portfolio));
+
+        $response->assertRedirect('/profile');
+        $this->assertDatabaseMissing('portfolios', ['id' => $portfolio->id]);
+        Storage::disk('public')->assertMissing($path);
+    }
+
     public function test_profile_information_can_be_updated(): void
     {
         $user = User::factory()->create();

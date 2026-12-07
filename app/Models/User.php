@@ -35,6 +35,11 @@ class User extends Authenticatable
         return $this->hasOne(Profile::class);
     }
 
+    public function portfolios(): HasMany
+    {
+        return $this->hasMany(Portfolio::class);
+    }
+
     /**
      * The focus attribute interest tags chosen by this user.
      */
