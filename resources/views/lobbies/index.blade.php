@@ -112,8 +112,6 @@
     $sort = request('sort') === 'name' ? 'name' : 'relevance';
 
     // ---- Match % for every lobby ----
-    // Uses $lobby->match_percentage when the controller provides it (same value as the dashboard).
-    // Otherwise falls back to: shared interests ÷ the lobby's interests.
     $myInterestIds = auth()->user()->interests->pluck('id')->all();
 
     $source = $lobbies instanceof \Illuminate\Pagination\AbstractPaginator
@@ -153,24 +151,6 @@
 
 <div class="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 pb-14 sm:px-6 lg:px-8 lg:py-8">
 
-    @if(session('success') || session('error'))
-        <div class="space-y-2" role="status" aria-live="polite">
-            @if(session('success'))
-                <div class="rounded-2xl border border-[var(--success)]/20 bg-[var(--success-bg)] px-4 py-3 text-sm font-medium text-[var(--success)]">
-                    {{ session('success') }}
-                </div>
-            @endif
-            @if(session('error'))
-                <div class="rounded-2xl border border-[var(--error)]/20 bg-[var(--error-bg)] px-4 py-3 text-sm font-medium text-[var(--error)]">
-                    {{ session('error') }}
-                    @if(session('cv_required'))
-                        <a href="{{ route('profile.edit') }}" class="ml-1 font-bold underline underline-offset-2">Upload CV in profile</a>
-                    @endif
-                </div>
-            @endif
-        </div>
-    @endif
-
     {{-- HEADER --}}
     <section class="fade-up flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -185,24 +165,26 @@
         </a>
     </section>
 
+    {{-- FLASH MESSAGES + SEARCH + SORT --}}
+    <section class="l-card fade-up space-y-4 p-3 sm:p-4" style="animation-delay:.08s">
 
-    {{-- SEARCH + SORT --}}
-    <section class="l-card fade-up space-y-3 p-3 sm:p-4" style="animation-delay:.08s">
+        @if(session('error'))
+            <div role="alert" class="rounded-2xl border border-red-500/25 bg-red-500/10 px-5 py-4 text-sm text-red-700">
+                <p class="font-semibold">{{ session('error') }}</p>
+                @if(session('cv_required'))
+                    <a href="{{ route('profile.edit') }}" class="mt-2 inline-flex font-bold underline underline-offset-2 hover:text-red-900">
+                        Buka profil untuk mengunggah CV
+                    </a>
+                @endif
+            </div>
+        @endif
 
-    @if(session('error'))
-        <div role="alert" class="rounded-2xl border border-red-500/25 bg-red-500/10 px-5 py-4 text-sm text-red-700">
-            <p class="font-semibold">{{ session('error') }}</p>
-        </div>
-    @endif
+        @if(session('success'))
+            <div role="status" class="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-5 py-4 text-sm font-semibold text-emerald-700">
+                {{ session('success') }}
+            </div>
+        @endif
 
-    @if(session('success'))
-        <div role="status" class="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-5 py-4 text-sm font-semibold text-emerald-700">
-            {{ session('success') }}
-        </div>
-    @endif
-
-    {{-- SEARCH --}}
-    <section class="l-card fade-up p-3 sm:p-4" style="animation-delay:.08s">
         <form method="GET" action="{{ route('lobby.index') }}">
             <input type="hidden" name="sort" value="{{ $sort }}">
             <div class="flex items-center gap-2">
@@ -245,16 +227,21 @@
         <div class="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
             @forelse($items as $lobby)
                 @php
-                    $isOwner  = $lobby->owner_id === auth()->id();
-                    $membershipStatus = $lobby->members->firstWhere('id', auth()->id())?->pivot?->status;
-                    $isMember = $membershipStatus === 'accepted';
-                    $isPending = $membershipStatus === 'pending';
+                    $userId = auth()->id();
+                    $isOwner  = $lobby->owner_id === $userId;
+
+                    $userMembership   = $lobby->members->firstWhere('id', $userId);
+                    $membershipStatus = $userMembership?->pivot?->status;
+                    $isAcceptedMember = in_array($membershipStatus, ['accepted', 'approved']);
+                    $isPendingMember  = $membershipStatus === 'pending';
+                    $isMember         = $lobby->members->contains($userId);
+
                     $isClosest = $lobby->id === $closestId;
-                    $pct      = $lobby->match_percent;
-                    $tone     = $lobby->id % 4;
-                    $emoji    = $emojis[$lobby->id % count($emojis)];
-                    $shown    = $lobby->members->take(3);
-                    $extra    = $lobby->members->count() - $shown->count();
+                    $pct       = $lobby->match_percent;
+                    $tone      = $lobby->id % 4;
+                    $emoji     = $emojis[$lobby->id % count($emojis)];
+                    $shown     = $lobby->members->take(3);
+                    $extra     = $lobby->members->count() - $shown->count();
 
                     $pctBadge = $pct >= 70
                         ? 'bg-(--success-bg) text-(--success)'
@@ -274,10 +261,6 @@
                         @if($isOwner)
                             <span class="absolute right-4 top-4 z-[1] rounded-full bg-(--warning-bg) px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-(--warning) ring-1 ring-inset ring-(--warning)/25">
                                 👑 Owner
-                            </span>
-                        @elseif($isPending)
-                            <span class="absolute right-4 top-4 z-[1] rounded-full bg-(--warning-bg) px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-(--warning) ring-1 ring-inset ring-(--warning)/25">
-                                Pending
                             </span>
                         @elseif($isMember)
                             <span class="absolute right-4 top-4 z-[1] rounded-full bg-(--success-bg) px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-(--success) ring-1 ring-inset ring-(--success)/25">
@@ -335,11 +318,15 @@
                                 <a href="{{ route('chat.index', $lobby->id) }}" class="l-btn l-btn-primary !min-h-10 shrink-0 !px-4">
                                     Open Chat →
                                 </a>
+                            @elseif($isPendingMember)
+                                <span class="l-btn !min-h-10 shrink-0 cursor-not-allowed opacity-60 !px-4">
+                                    Pending Approval
+                                </span>
                             @else
-                                <form action="{{ route('lobby.join', $lobby->id) }}" method="POST" class="m-0 shrink-0">
+                                <form action="{{ route('lobbies.join', $lobby->id) }}" method="POST">
                                     @csrf
-                                    <button type="submit" class="l-btn l-btn-ghost !min-h-10 !px-4">
-                                        Request to Join
+                                    <button type="submit" class="l-btn l-btn-ghost !min-h-10 shrink-0 !px-4">
+                                        Join Lobby
                                     </button>
                                 </form>
                             @endif
@@ -347,15 +334,10 @@
                     </div>
                 </article>
             @empty
-                <div class="l-card col-span-full flex flex-col items-center gap-4 border-dashed px-6 py-14 text-center">
-                    <div class="grid h-16 w-16 place-items-center rounded-3xl bg-(--bg) text-3xl">🔍</div>
-                    <div>
-                        <p class="text-base font-bold text-(--black)">No open lobbies found</p>
-                        <p class="mt-1 text-sm text-(--text-2)">No open collaboration lobbies match those filters. Try clearing your search.</p>
-                    </div>
-                    @if(request('search'))
-                        <a href="{{ route('lobby.index', ['sort' => $sort]) }}" class="l-btn l-btn-primary">Clear search</a>
-                    @endif
+                <div class="l-card col-span-full flex flex-col items-center justify-center gap-2 px-6 py-16 text-center">
+                    <span class="text-3xl">🔍</span>
+                    <p class="font-bold text-(--black)">No lobbies found</p>
+                    <p class="text-sm text-(--text-2)">Try a different search, or create the first one yourself.</p>
                 </div>
             @endforelse
         </div>
