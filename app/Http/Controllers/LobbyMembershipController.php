@@ -65,4 +65,21 @@ class LobbyMembershipController extends Controller
         return redirect()->back()->with('success', $message);
     }
 
+    public function assignMember(Request $request, Lobby $lobby)
+{
+    if ($lobby->owner_id !== auth()->id()) {
+        abort(403, 'Only the lobby owner can assign members.');
+    }
+
+    $validated = $request->validate([
+        'user_id' => 'required|exists:users,id',
+    ]);
+
+    $lobby->members()->syncWithoutDetaching([
+        $validated['user_id'] => ['status' => 'accepted'],
+    ]);
+
+    return back()->with('success', 'User assigned to lobby chat.');
+}
+
 }

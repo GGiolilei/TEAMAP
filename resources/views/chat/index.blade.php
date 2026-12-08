@@ -3,33 +3,27 @@
     <audio id="chatNotificationSound" src="{{ asset('sounds/notification.mp3') }}" preload="auto"></audio>
 
     <script>
-        // Flag to track if the browser allows audio yet
         let audioContextUnlocked = false;
 
-        // Wake up the audio engine on the first user interaction
         function unlockAudioEngine() {
             if (audioContextUnlocked) return;
 
             const sound = document.getElementById('chatNotificationSound');
             if (sound) {
-                // Play and immediately pause to verify permissions with the browser
                 sound.play()
                     .then(() => {
                         sound.pause();
                         sound.currentTime = 0;
                         audioContextUnlocked = true;
-                        console.log('🔊 Chat notification engine successfully unlocked.');
 
-                        // Clean up listeners
                         document.removeEventListener('click', unlockAudioEngine);
                         document.removeEventListener('touchend', unlockAudioEngine);
                         document.removeEventListener('keydown', unlockAudioEngine);
                     })
-                    .catch(err => console.debug('Waiting for a more definitive user action...'));
+                    .catch(() => console.debug('Waiting for user interaction to enable audio.'));
             }
         }
 
-        // Assign listeners to capture early layout interaction
         document.addEventListener('click', unlockAudioEngine);
         document.addEventListener('touchend', unlockAudioEngine);
         document.addEventListener('keydown', unlockAudioEngine);
@@ -38,11 +32,10 @@
             const sound = document.getElementById('chatNotificationSound');
             if (sound) {
                 sound.currentTime = 0;
-
                 const playPromise = sound.play();
                 if (playPromise !== undefined) {
                     playPromise.catch(error => {
-                        console.warn('Playback blocked. Click anywhere on the page to enable sound notifications:', error);
+                        console.warn('Notification sound blocked until user interacts with the page.', error);
                     });
                 }
             }
@@ -53,6 +46,11 @@
     @php
         $activeChannelId = request('channel', $lobby->channels->first()?->id);
         $currentChannel = $lobby->channels->firstWhere('id', $activeChannelId) ?? $lobby->channels->first();
+
+        $approvedMembers = $lobby->members
+            ->filter(fn ($m) => in_array($m->pivot->status ?? null, ['accepted', 'approved']) || $m->id === $lobby->owner_id)
+            ->when($lobby->owner && !$lobby->members->contains('id', $lobby->owner_id), fn ($c) => $c->prepend($lobby->owner))
+            ->unique('id');
     @endphp
 
     <style>
@@ -98,7 +96,7 @@
         }
         .animate-slide-up { animation: slide-in-up 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 
-        /* Accent themes (toggle in the menu) — still built on the TeaMap palette */
+        /* Accent themes */
         .theme-ink {
             --accent: #252625; --accent-hover: #3A3B3A; --accent-fg: #FFFFFF;
             --accent-soft: #E9E9E7; --accent-ink: #202120;
@@ -138,7 +136,7 @@
         <div class="bar"><i></i></div>
     </div>
 
-    {{-- Root node sized to the screen under the navbar; never scrolls at page level --}}
+    {{-- Root node sized to the screen under the navbar --}}
     <div id="theme-root" class="theme-ink relative flex overflow-hidden bg-(--bg) text-(--text)" style="height: calc(100vh - 4rem); height: calc(100dvh - 4rem);">
 
         {{-- Drawer backdrop (mobile) --}}
@@ -212,11 +210,24 @@
                 {{-- Roster --}}
                 <div>
                     <h3 class="mb-3 text-xs font-bold uppercase tracking-wider text-(--text-2)">
-                        Workspace Roster ({{ $lobby->members->count() }})
+                        Workspace Roster (<span id="roster-count">{{ $approvedMembers->count() }}</span>)
                     </h3>
-                    <div class="max-h-64 space-y-2 overflow-y-auto pr-1">
-                        @foreach($lobby->members as $member)
-                            <div class="group/row flex items-center justify-between gap-3 rounded-xl border border-(--border) bg-(--bg) p-2.5">
+
+                    {{-- Owner-only: Direct Chat Access Assignment by Email --}}
+                    @if(auth()->id() === $lobby->owner_id && \Illuminate\Support\Facades\Route::has('lobbies.members.assign'))
+                        <form action="{{ route('lobbies.members.assign', $lobby->id) }}" method="POST" class="mb-3 flex gap-1.5">
+                            @csrf
+                            <input type="email" name="email" required placeholder="Assign user by email..."
+                                   class="min-h-9 w-full flex-1 rounded-xl border border-(--border) bg-(--bg) px-3 text-xs text-(--text) outline-none focus:border-(--btn)" />
+                            <button type="submit" class="btn-accent min-h-9 shrink-0 rounded-xl px-3 text-xs font-bold">
+                                Add
+                            </button>
+                        </form>
+                    @endif
+
+                    <div id="roster-container" class="max-h-64 space-y-2 overflow-y-auto pr-1">
+                        @foreach($approvedMembers as $member)
+                            <div data-user-id="{{ $member->id }}" class="group/row flex items-center justify-between gap-3 rounded-xl border border-(--border) bg-(--bg) p-2.5">
                                 <div class="flex min-w-0 items-center gap-3">
                                     <div class="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-xs font-bold uppercase {{ $member->id == 2 ? 'bg-(--info-bg) text-(--info)' : 'bg-(--bubble-me) text-(--black)' }}">
                                         {{ substr($member->name, 0, 2) }}
@@ -232,17 +243,32 @@
                                         </p>
                                     </div>
                                 </div>
-                                <div class="flex shrink-0 items-center gap-1.5">
-                                    {{-- Report Button --}}
-                                    @if($member->id !== auth()->id())
+                                <div class="flex shrink-0 items-center gap-1">
+                                    {{-- Owner-only: Revoke/Kick Chat Access --}}
+                                    @if(auth()->id() === $lobby->owner_id && $member->id !== $lobby->owner_id && $member->id != 2 && \Illuminate\Support\Facades\Route::has('lobbies.members.revoke'))
+                                        <form action="{{ route('lobbies.members.revoke', [$lobby->id, $member->id]) }}" method="POST"
+                                              onsubmit="return confirm('Revoke {{ $member->name }}\'s access to this lobby chat?')">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" title="Revoke chat access" aria-label="Revoke {{ $member->name }}"
+                                                    class="grid h-8 w-8 place-items-center rounded-lg text-(--muted) opacity-70 transition hover:bg-(--error-bg) hover:text-(--error) hover:opacity-100 focus-visible:opacity-100 lg:opacity-0 lg:group-hover/row:opacity-100">
+                                                <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                                                </svg>
+                                            </button>
+                                        </form>
+                                    @endif
+
+                                    @if($member->id !== auth()->id() && $member->id != 2)
                                         <button type="button"
-                                                onclick="openReportModal('{{ $member->id }}', {{ \Illuminate\Support\Js::from($member->name) }})"
+                                                onclick="if (typeof openReportModal === 'function') openReportModal('{{ $member->id }}', {{ \Illuminate\Support\Js::from($member->name) }})"
                                                 title="Report user" aria-label="Report {{ $member->name }}"
                                                 class="grid h-8 w-8 place-items-center rounded-lg text-(--muted) opacity-70 transition hover:bg-(--error-bg) hover:text-(--error) hover:opacity-100 focus-visible:opacity-100 lg:opacity-0 lg:group-hover/row:opacity-100">
                                             <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 21V4m0 0h11l-1.5 3.5L16 11H5" /></svg>
                                         </button>
                                     @endif
-                                    <span class="h-2.5 w-2.5 shrink-0 rounded-full {{ $member->id == 2 ? 'bg-(--info) shadow-[0_0_0_3px_var(--info-bg)]' : 'bg-(--success) shadow-[0_0_0_3px_var(--success-bg)]' }}"></span>
+
+                                    <span class="status-dot h-2.5 w-2.5 shrink-0 rounded-full {{ $member->id == 2 ? 'bg-(--info) shadow-[0_0_0_3px_var(--info-bg)]' : 'bg-(--success) shadow-[0_0_0_3px_var(--success-bg)]' }}"></span>
                                 </div>
                             </div>
                         @endforeach
@@ -282,25 +308,24 @@
                 @endif
 
                 <div class="flex shrink-0 items-center gap-2">
-                    {{-- Task Board Link Button --}}
-@php
-    $targetLobby = $lobby 
-        ?? auth()->user()?->lobbies()->first() 
-        ?? auth()->user()?->ownedLobbies()->first();
-@endphp
+                    @php
+                        $targetLobby = $lobby
+                            ?? auth()->user()?->lobbies()->first()
+                            ?? auth()->user()?->ownedLobbies()->first();
+                    @endphp
 
-@if($targetLobby)
-    <a href="{{ route('task.index', $targetLobby->id) }}" aria-label="Task Board"
-       class="inline-flex h-11 items-center gap-1.5 rounded-xl border border-(--border) bg-(--surface) px-3 text-sm font-semibold text-(--text) transition hover:bg-(--hover) active:scale-95 sm:px-3.5">
-        <svg class="h-4 w-4 text-(--text-2)" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
-        </svg>
-        <span class="hidden sm:inline lg:hidden">Tasks</span>
-        <span class="hidden lg:inline">Task Board</span>
-    </a>
-@endif
+                    @if($targetLobby)
+                        <a href="{{ route('task.index', $targetLobby->id) }}" aria-label="Task Board"
+                           class="inline-flex h-11 items-center gap-1.5 rounded-xl border border-(--border) bg-(--surface) px-3 text-sm font-semibold text-(--text) transition hover:bg-(--hover) active:scale-95 sm:px-3.5">
+                            <svg class="h-4 w-4 text-(--text-2)" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
+                            </svg>
+                            <span class="hidden sm:inline lg:hidden">Tasks</span>
+                            <span class="hidden lg:inline">Task Board</span>
+                        </a>
+                    @endif
 
-                    @if($currentChannel)
+                    @if($currentChannel && \Illuminate\Support\Facades\Route::has('chat.huddle'))
                         <a href="{{ route('chat.huddle', ['channel' => $currentChannel->id]) }}"
                            class="btn-accent inline-flex h-11 items-center gap-2 rounded-xl px-3.5 text-sm font-bold">
                             <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
@@ -365,7 +390,7 @@
                             <div id="empty-history-notice" class="py-16 text-center">
                                 <div class="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-(--bg) text-2xl">💬</div>
                                 <p class="text-sm font-semibold text-(--text)">#{{ $currentChannel->name }} is quiet</p>
-                                <p class="mt-1 text-sm text-(--muted)">Send a query or tag <span class="font-semibold text-(--info)">@@timmy</span> to open up discussion!</p>
+                                <p class="mt-1 text-sm text-(--muted)">Send a message or tag <span class="font-semibold text-(--info)">@@timmy</span> to start the conversation.</p>
                             </div>
                         @endforelse
                     </div>
@@ -402,7 +427,7 @@
                 <div class="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
                     <div class="grid h-16 w-16 place-items-center rounded-3xl bg-(--bg) text-3xl">💬</div>
                     <p class="max-w-xs text-sm text-(--text-2)">
-                        This workspace has no active feeds. Click the <strong class="text-(--black)">+</strong> button in the menu to deploy one.
+                        This workspace has no active channels yet. Click the <strong class="text-(--black)">+</strong> button in the menu to create one.
                     </p>
                     <button type="button" onclick="document.getElementById('drawer-open').click()"
                             class="btn-accent inline-flex min-h-11 items-center rounded-xl px-5 text-sm font-semibold lg:hidden">
@@ -478,6 +503,8 @@
             document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
 
             /* ---------------- Chat logic ---------------- */
+            const currentUserId = {{ auth()->id() }};
+            const currentChannelId = @json($currentChannel?->id ?? null);
             const chatForm = document.getElementById('chat-form');
             const messageInput = document.getElementById('message-input');
             const typingContainer = document.getElementById('typing-container');
@@ -486,129 +513,161 @@
 
             if (!chatTimeline) return;
 
-            // Lock initial viewport viewing focus directly onto the bottom entries
-            chatTimeline.scrollTop = chatTimeline.scrollHeight;
+            const scrollToBottom = () => {
+                chatTimeline.scrollTop = chatTimeline.scrollHeight;
+            };
+            scrollToBottom();
 
-            // Channel Context Variable safely set up for the read endpoint snippet
-            const channelId = @json($currentChannel?->id ?? null);
+            const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[c]));
 
-            // --- 🔄 1-SECOND BACKGROUND AUTO-REFRESH ENGINE ---
+            // --- AJAX Form Submission ---
+            if (chatForm) {
+                chatForm.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    const content = messageInput.value.trim();
+                    if (!content) return;
+
+                    const formData = new FormData(chatForm);
+                    messageInput.value = '';
+
+                    if (window.Echo && currentChannelId) {
+                        window.Echo.private(`chat.${currentChannelId}`).whisper('typing', { typing: false });
+                    }
+
+                    // Optimistically append message immediately
+                    const wrapper = document.getElementById('messages-wrapper');
+                    const emptyNotice = document.getElementById('empty-history-notice');
+                    if (emptyNotice) emptyNotice.remove();
+
+                    if (wrapper) {
+                        const nowTime = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                        const optimisticHtml = `
+                            <div class="message-bubble flex max-w-[90%] items-end gap-2.5 sm:max-w-[78%] ml-auto flex-row-reverse animate-slide-up">
+                                <div class="min-w-0 text-right">
+                                    <div class="mb-1 flex items-baseline gap-2 flex-row-reverse">
+                                        <span class="sender-name-label truncate text-xs font-bold text-(--text)">You</span>
+                                        <span class="shrink-0 text-[11px] text-(--muted)">${esc(nowTime)}</span>
+                                    </div>
+                                    <div class="bubble bubble-me">${esc(content)}</div>
+                                </div>
+                            </div>
+                        `;
+                        wrapper.insertAdjacentHTML('beforeend', optimisticHtml);
+                        scrollToBottom();
+                    }
+
+                    try {
+                        const response = await fetch(chatForm.action, {
+                            method: 'POST',
+                            body: formData,
+                            headers: {
+                                'X-Requested-With': 'XMLHttpRequest',
+                                'Accept': 'application/json'
+                            }
+                        });
+
+                        if (response.status === 403) {
+                            alert('Access revoked: You are no longer authorized to post in this lobby.');
+                            window.location.href = "{{ route('dashboard') }}";
+                        }
+                    } catch (err) {
+                        console.error('Message delivery failed:', err);
+                    }
+                });
+            }
+
+            // --- Real-time Laravel Echo Listeners (if Reverb/Pusher active) ---
+            if (window.Echo && currentChannelId) {
+                let typingTimeout;
+                messageInput.addEventListener('input', () => {
+                    window.Echo.private(`chat.${currentChannelId}`).whisper('typing', {
+                        name: @json(auth()->user()->name),
+                        typing: messageInput.value.trim().length > 0
+                    });
+
+                    clearTimeout(typingTimeout);
+                    typingTimeout = setTimeout(() => {
+                        window.Echo.private(`chat.${currentChannelId}`).whisper('typing', { typing: false });
+                    }, 3000);
+                });
+
+                window.Echo.private(`chat.${currentChannelId}`)
+                    .listenForWhisper('typing', (e) => {
+                        if (e.typing) {
+                            typingText.textContent = `${e.name} is typing...`;
+                            typingContainer.classList.remove('hidden');
+                            scrollToBottom();
+                        } else {
+                            typingContainer.classList.add('hidden');
+                        }
+                    });
+            }
+
+            // --- 1-Second Background Auto-Refresh & Revocation Guard ---
             const currentUrl = window.location.href;
+            let isPolling = false;
 
             setInterval(async () => {
+                if (isPolling) return;
+                isPolling = true;
+
                 try {
-                    // Fetch current workspace snapshot silently
                     const response = await fetch(currentUrl, {
                         headers: { 'X-Requested-With': 'XMLHttpRequest' }
                     });
 
+                    // If the user's access was revoked by the owner, redirect immediately
+                    if (response.redirected) {
+                        window.location.href = response.url;
+                        return;
+                    }
+
+                    if (response.status === 403) {
+                        window.location.href = "{{ route('dashboard') }}";
+                        return;
+                    }
+
                     if (response.ok) {
                         const htmlText = await response.text();
-
-                        // Parse incoming string to access nodes cleanly
                         const parser = new DOMParser();
                         const doc = parser.parseFromString(htmlText, 'text/html');
                         const incomingWrapper = doc.getElementById('messages-wrapper');
                         const currentWrapper = document.getElementById('messages-wrapper');
 
                         if (incomingWrapper && currentWrapper) {
-                            if (incomingWrapper.innerHTML.trim() !== currentWrapper.innerHTML.trim()) {
+                            const currentCount = currentWrapper.querySelectorAll('.message-bubble').length;
+                            const incomingBubbles = incomingWrapper.querySelectorAll('.message-bubble');
+                            const incomingCount = incomingBubbles.length;
 
-                                // 🔊 AUDIO RING ENGINE (By message count difference)
-                                const currentCount = currentWrapper.querySelectorAll('.message-bubble').length;
-                                const incomingBubbles = incomingWrapper.querySelectorAll('.message-bubble');
-                                const incomingCount = incomingBubbles.length;
+                            if (incomingWrapper.innerHTML.trim() !== currentWrapper.innerHTML.trim()) {
+                                const wasNearBottom = (chatTimeline.scrollHeight - chatTimeline.scrollTop - chatTimeline.clientHeight) < 120;
 
                                 if (incomingCount > currentCount) {
                                     const lastIncomingBubble = incomingBubbles[incomingCount - 1];
-                                    const nameSpan = lastIncomingBubble.querySelector('.sender-name-label');
+                                    const nameSpan = lastIncomingBubble?.querySelector('.sender-name-label');
+                                    const senderLabel = nameSpan?.textContent?.trim();
 
-                                    // Read text value directly. If it says "You", do not make sound.
-                                    const isMessageFromMe = nameSpan ? nameSpan.innerText.trim() === 'You' : false;
-
-                                    if (!isMessageFromMe) {
+                                    if (senderLabel && senderLabel !== 'You') {
                                         playNotificationSound();
-
-                                        // ==========================================
-                                        // 📝 MARK-READ SNIPPET INSERTED HERE
-                                        // ==========================================
-                                        if (channelId) {
-                                            fetch(`/channels/${channelId}/read`, {
-                                                method: 'POST',
-                                                headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content }
-                                            }).catch(err => console.error("Error updating read state:", err));
-                                        }
                                     }
                                 }
 
-                                // Detect if user is reading older history logs
-                                const isScrolledToBottom = (chatTimeline.scrollHeight - chatTimeline.clientHeight - chatTimeline.scrollTop) < 60;
-
-                                // Inject new messages node
                                 currentWrapper.innerHTML = incomingWrapper.innerHTML;
 
-                                // Snap down if they were already at the bottom
-                                if (isScrolledToBottom) {
-                                    chatTimeline.scrollTop = chatTimeline.scrollHeight;
+                                if (wasNearBottom || incomingCount > currentCount) {
+                                    scrollToBottom();
                                 }
                             }
                         }
                     }
                 } catch (err) {
-                    console.debug('Background sync cycle paused temporarily.');
+                    console.debug('Polling cycle skipped:', err);
+                } finally {
+                    isPolling = false;
                 }
-            }, 1000); // 1000ms = 1 Second Loop Rate
-
-            // --- AJAX FORM MESSAGE SUBMISSION ---
-            if (chatForm && messageInput) {
-                chatForm.addEventListener('submit', async (e) => {
-                    e.preventDefault();
-
-                    const textValue = messageInput.value.trim();
-                    if (!textValue) return;
-
-                    const formData = new FormData(chatForm);
-                    const actionUrl = chatForm.getAttribute('action');
-
-                    if (textValue.toLowerCase().includes('@timmy') && typingText && typingContainer) {
-                        typingText.innerText = "Timmy is thinking...";
-                        typingContainer.classList.remove('hidden');
-                    }
-
-                    messageInput.value = '';
-
-                    try {
-                        await fetch(actionUrl, {
-                            method: 'POST',
-                            body: formData,
-                            headers: { 'X-Requested-With': 'XMLHttpRequest' }
-                        });
-
-                        chatTimeline.scrollTop = chatTimeline.scrollHeight;
-                    } catch (error) {
-                        console.error('Failed to dispatch feed entry data package.', error);
-                    }
-                });
-            }
-
-            // Monitor keyboard interactions for typing indicators
-            let typingTimeout;
-            if (messageInput && typingContainer && typingText) {
-                messageInput.addEventListener('input', () => {
-                    if (messageInput.value.trim().length > 0) {
-                        const isTimmy = messageInput.value.toLowerCase().includes('@timmy');
-                        typingText.innerText = isTimmy ? "Timmy is listening..." : "You are typing...";
-                        typingContainer.classList.remove('hidden');
-                    } else {
-                        typingContainer.classList.add('hidden');
-                    }
-
-                    clearTimeout(typingTimeout);
-                    typingTimeout = setTimeout(() => {
-                        typingContainer.classList.add('hidden');
-                    }, 2000);
-                });
-            }
+            }, 1000);
         });
     </script>
 </x-app-layout>

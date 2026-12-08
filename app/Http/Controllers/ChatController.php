@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Channel;
 use App\Models\Lobby;
 use App\Models\Message;
 use Illuminate\Http\Request;
@@ -9,31 +10,44 @@ use Illuminate\Http\Request;
 class ChatController extends Controller
 {
     /**
+     * Reusable gatekeeper check: returns true only for the lobby owner
+     * or members explicitly accepted/approved by the owner.
+     */
+    private function authorizeLobbyAccess(Lobby $lobby): bool
+    {
+        $userId = auth()->id();
+
+        if (!$userId) {
+            return false;
+        }
+
+        if ($lobby->owner_id === $userId) {
+            return true;
+        }
+
+        return $lobby->members()
+            ->where('users.id', $userId)
+            ->whereIn('lobby_members.status', ['accepted', 'approved'])
+            ->exists();
+    }
+
+    /**
      * Display the main chat lobby interface.
      */
     public function index(Lobby $lobby)
     {
-        $userId = auth()->id();
-
-        // 1. GATEKEEPER CHECK: Verify the user is either the owner OR an accepted member
-        if ($lobby->owner_id !== $userId) {
-            $isAccepted = $lobby->members()
-                ->where('user_id', $userId)
-                ->where('lobby_members.status', 'accepted') // Enforce review completion
-                ->exists();
-
-            if (!$isAccepted) {
-                return redirect()->route('dashboard')->with('warning', 'Access Denied: You must be an approved team member to access this chat workspace.');
-            }
+        if (!$this->authorizeLobbyAccess($lobby)) {
+            return redirect()
+                ->route('dashboard')
+                ->with('warning', 'Access Denied: You must be an approved team member to access this chat workspace.');
         }
 
-        // Load relationships to make sure they are available in your blade layout
-        $lobby->load(['channels.messages.user', 'members']);
+        // Load relationships for the Blade layout
+        $lobby->load(['channels.messages.user', 'members', 'owner']);
 
-        // Fetch the lobbies the currently authenticated user belongs to
-        $joinedLobbies = auth()->user()->lobbies; 
+        // Fetch lobbies the user owns or is an accepted member of
+        $joinedLobbies = auth()->user()->lobbies;
 
-        // Pass both the current lobby and all joined lobbies to the view
         return view('chat.index', compact('lobby', 'joinedLobbies'));
     }
 
@@ -42,56 +56,45 @@ class ChatController extends Controller
      */
     public function show(Lobby $lobby)
     {
-        $userId = auth()->id();
-
-        // 2. GATEKEEPER CHECK: Refactored collection contains() logic to look for explicit database row status
-        if ($lobby->owner_id !== $userId) {
-            $isAccepted = $lobby->members()
-                ->where('user_id', $userId)
-                ->where('lobby_members.status', 'accepted')
-                ->exists();
-
-            if (!$isAccepted) {
-                return redirect()->route('dashboard')->with('error', 'You must be an approved team member to open this communication feed.');
-            }
+        if (!$this->authorizeLobbyAccess($lobby)) {
+            return redirect()
+                ->route('dashboard')
+                ->with('error', 'You must be an approved team member to open this communication feed.');
         }
 
         $messages = $lobby->messages()->with('user')->oldest()->take(100)->get();
-        
-        // Fetch the lobbies the currently authenticated user belongs to
         $joinedLobbies = auth()->user()->lobbies;
 
-        // Pass all required variables to the view
         return view('chat.index', compact('lobby', 'messages', 'joinedLobbies'));
     }
 
     /**
-     * Store and push a newly transmitted dialogue message node.
+     * Store and push a newly transmitted message.
      */
     public function store(Request $request, Lobby $lobby)
     {
-        $userId = auth()->id();
-
-        // 3. GATEKEEPER CHECK: Stop malicious users from POSTing messages via API if unapproved
-        if ($lobby->owner_id !== $userId) {
-            $isAccepted = $lobby->members()
-                ->where('user_id', $userId)
-                ->where('lobby_members.status', 'accepted')
-                ->exists();
-
-            if (!$isAccepted) {
-                return abort(403, 'Unauthorized transmission parameters.');
-            }
+        if (!$this->authorizeLobbyAccess($lobby)) {
+            abort(403, 'Unauthorized: Only members approved by the lobby owner can send messages.');
         }
 
-        $request->validate([
+        $validated = $request->validate([
             'content' => 'required|string|max:2000',
         ]);
 
-        $lobby->messages()->create([
-            'user_id' => $userId,
-            'content' => $request->input('content'),
+        $message = $lobby->messages()->create([
+            'user_id' => auth()->id(),
+            'content' => $validated['content'],
         ]);
+
+        if ($request->expectsJson() || $request->wantsJson()) {
+            return response()->json([
+                'id'        => $message->id,
+                'user_id'   => $message->user_id,
+                'user_name' => $message->user->name ?? 'Anonymous',
+                'content'   => $message->content,
+                'time'      => $message->created_at->format('g:i A'),
+            ]);
+        }
 
         return redirect()->back();
     }
@@ -101,47 +104,53 @@ class ChatController extends Controller
      */
     public function stream(Request $request, $channelId)
     {
+        // Resolve the lobby (handles both lobby_id directly or via Channel model)
+        $lobby = Lobby::find($channelId) ?? Channel::find($channelId)?->lobby;
+
+        if (!$lobby || !$this->authorizeLobbyAccess($lobby)) {
+            abort(403, 'Unauthorized stream access.');
+        }
+
         return response()->stream(function () use ($channelId, $request) {
-            // Set an execution time limit to let the stream persist safely
             set_time_limit(0);
 
-            $lastId = $request->query('lastId', 0);
-
-            // Keep connection open for 30 seconds max per lifecycle connection loop
-            $timeout = 30; 
+            $lastId = (int) $request->query('lastId', 0);
+            $timeout = 30;
             $start = time();
 
             while ((time() - $start) < $timeout) {
-                // Check if any new message node has been committed since the client's last viewpoint checkpoint
-                $newMessages = \App\Models\Message::where('lobby_id', $channelId) // Check if relation matches your schema (e.g., channel_id)
+                $newMessages = Message::where('lobby_id', $channelId)
                     ->where('id', '>', $lastId)
                     ->with('user')
                     ->oldest()
                     ->get();
 
-                if ($newMessages->count() > 0) {
+                if ($newMessages->isNotEmpty()) {
                     foreach ($newMessages as $msg) {
                         echo "data: " . json_encode([
-                            'id' => $msg->id,
-                            'user_id' => $msg->user_id,
+                            'id'        => $msg->id,
+                            'user_id'   => $msg->user_id,
                             'user_name' => $msg->user->name ?? 'Anonymous',
-                            'content' => $msg->content,
-                            'time' => $msg->created_at->format('g:i A'),
+                            'content'   => $msg->content,
+                            'time'      => $msg->created_at->format('g:i A'),
                         ]) . "\n\n";
-                        
+
                         $lastId = $msg->id;
                     }
-                    ob_flush();
+
+                    if (ob_get_level() > 0) {
+                        ob_flush();
+                    }
                     flush();
                 }
 
-                // Sleep for 2 seconds before inspecting database nodes again
                 sleep(2);
             }
         }, 2000, [
-            'Content-Type' => 'text/event-stream',
-            'Cache-Control' => 'no-cache',
-            'Connection' => 'keep-alive',
+            'Content-Type'      => 'text/event-stream',
+            'Cache-Control'     => 'no-cache',
+            'Connection'        => 'keep-alive',
+            'X-Accel-Buffering' => 'no',
         ]);
     }
 }
