@@ -3,6 +3,9 @@
         $exitUrl = url()->previous() !== url()->current()
             ? url()->previous()
             : route('dashboard');
+
+        $user = auth()->user();
+        $userAvatar = $user->profile_photo_url ?? ($user->avatar ? asset('storage/' . $user->avatar) : null);
     @endphp
 
     <div class="bg-[#F7F7F5] min-h-screen text-[#242524] flex flex-col items-center justify-center p-4">
@@ -37,11 +40,21 @@
                     {{-- Local Tile --}}
                     <div class="relative bg-[#3A3B3A] rounded-xl overflow-hidden flex items-center justify-center border border-white/10">
                         <video id="local-video" autoplay muted playsinline class="w-full h-full object-cover hidden"></video>
-                        <div id="local-avatar" class="w-16 h-16 rounded-full bg-[#252625] text-[#FFFFFF] flex items-center justify-center font-bold text-lg">
-                            {{ strtoupper(substr(auth()->user()->name ?? 'U', 0, 1)) }}
+
+                        <div id="local-avatar" class="flex items-center justify-center">
+                            @if($userAvatar)
+                                <img src="{{ $userAvatar }}"
+                                     alt="{{ $user->name }}"
+                                     class="w-20 h-20 rounded-full object-cover border-2 border-white/15 shadow-sm">
+                            @else
+                                <div class="w-20 h-20 rounded-full bg-[#252625] text-[#FFFFFF] flex items-center justify-center font-bold text-xl border border-white/10">
+                                    {{ strtoupper(substr($user->name ?? 'U', 0, 1)) }}
+                                </div>
+                            @endif
                         </div>
+
                         <span class="absolute bottom-3 left-3 px-2.5 py-1 rounded-md bg-[#202120]/80 text-[#FFFFFF] text-xs font-medium">
-                            {{ auth()->user()->name ?? 'You' }} (You)
+                            {{ $user->name ?? 'You' }} (You)
                         </span>
                     </div>
                 </div>
@@ -91,17 +104,17 @@
             const localVideo = document.getElementById('local-video');
             const localAvatar = document.getElementById('local-avatar');
 
-            // Free Google STUN servers for NAT traversal
             const rtcConfig = {
                 iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
             };
 
-            const peers = {}; // { userId: RTCPeerConnection }
+            const peers = {};
+            const peerVideoState = {}; // Tracks whether a remote peer's camera/screen is visible
             let localStream = null;
             let camEnabled = false;
             let micEnabled = true;
+            let screenSharing = false;
 
-            // 1. Capture Audio (and Video track disabled by default, matching your original config)
             try {
                 localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
                 localStream.getVideoTracks().forEach(t => t.enabled = false);
@@ -110,6 +123,27 @@
                 alert('Microphone/camera permission is required for the huddle.');
                 return;
             }
+
+            const escapeHtml = (str) => String(str ?? '').replace(/[&<>"']/g, m => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
+            }[m]));
+
+            const renderAvatarHtml = (user) => {
+                const safeName = escapeHtml(user.name || 'User');
+                if (user.avatar) {
+                    return `<img src="${escapeHtml(user.avatar)}" alt="${safeName}" class="w-20 h-20 rounded-full object-cover border-2 border-white/15 shadow-sm">`;
+                }
+                const initial = safeName.charAt(0).toUpperCase();
+                return `<div class="w-20 h-20 rounded-full bg-[#252625] text-[#FFFFFF] flex items-center justify-center font-bold text-xl border border-white/10">${initial}</div>`;
+            };
+
+            const syncPeerVideoVisibility = (userId, isVisible) => {
+                peerVideoState[userId] = isVisible;
+                const tile = document.getElementById(`peer-${userId}`);
+                if (!tile) return;
+                tile.querySelector('video')?.classList.toggle('hidden', !isVisible);
+                tile.querySelector('.peer-avatar')?.classList.toggle('hidden', isVisible);
+            };
 
             const updateWaitingUI = () => {
                 const alone = Object.keys(peers).length === 0;
@@ -127,6 +161,7 @@
                     peers[userId].close();
                     delete peers[userId];
                 }
+                delete peerVideoState[userId];
                 document.getElementById(`peer-${userId}`)?.remove();
                 updateWaitingUI();
             };
@@ -150,13 +185,17 @@
                 pc.ontrack = ({ streams: [remoteStream] }) => {
                     if (document.getElementById(`peer-${user.id}`)) return;
 
+                    const isVideoActive = Boolean(peerVideoState[user.id]);
                     const tile = document.createElement('div');
                     tile.id = `peer-${user.id}`;
                     tile.className = 'relative bg-[#3A3B3A] rounded-xl overflow-hidden flex items-center justify-center border border-white/10';
                     tile.innerHTML = `
-                        <video autoplay playsinline class="w-full h-full object-cover"></video>
+                        <video autoplay playsinline class="w-full h-full object-cover ${isVideoActive ? '' : 'hidden'}"></video>
+                        <div class="peer-avatar flex items-center justify-center ${isVideoActive ? 'hidden' : ''}">
+                            ${renderAvatarHtml(user)}
+                        </div>
                         <span class="absolute bottom-3 left-3 px-2.5 py-1 rounded-md bg-[#202120]/80 text-[#FFFFFF] text-xs font-medium">
-                            ${user.name}
+                            ${escapeHtml(user.name)}
                         </span>
                     `;
                     tile.querySelector('video').srcObject = remoteStream;
@@ -179,7 +218,7 @@
                 return pc;
             };
 
-            // 2. Join Laravel Echo Presence Channel for WebRTC Signaling
+            // Join Laravel Echo Presence Channel
             const channel = window.Echo.join(`huddle.${channelId}`);
 
             channel
@@ -190,13 +229,20 @@
                     updateWaitingUI();
                 })
                 .joining((user) => {
-                    // Existing members wait for the new joiner's offer
                     if (!peers[user.id]) {
                         createPeerConnection(user, false, channel);
                     }
+                    // Tell the newcomer whether our camera/screen is currently active
+                    channel.whisper('cam-toggle', {
+                        from: currentUserId,
+                        enabled: camEnabled || screenSharing
+                    });
                     updateWaitingUI();
                 })
                 .leaving((user) => removePeer(user.id))
+                .listenForWhisper('cam-toggle', (data) => {
+                    syncPeerVideoVisibility(data.from, data.enabled);
+                })
                 .listenForWhisper('signal', async (data) => {
                     if (data.to !== currentUserId) return;
 
@@ -219,7 +265,7 @@
                     }
                 });
 
-            // 3. Controls
+            // Controls
             document.getElementById('toggle-mic').addEventListener('click', (e) => {
                 micEnabled = !micEnabled;
                 localStream.getAudioTracks().forEach(t => t.enabled = micEnabled);
@@ -231,34 +277,46 @@
             document.getElementById('toggle-cam').addEventListener('click', (e) => {
                 camEnabled = !camEnabled;
                 localStream.getVideoTracks().forEach(t => t.enabled = camEnabled);
-                localVideo.classList.toggle('hidden', !camEnabled);
-                localAvatar.classList.toggle('hidden', camEnabled);
+
+                const showLocalVideo = camEnabled || screenSharing;
+                localVideo.classList.toggle('hidden', !showLocalVideo);
+                localAvatar.classList.toggle('hidden', showLocalVideo);
                 e.target.textContent = camEnabled ? 'Camera On' : 'Camera Off';
+
+                channel.whisper('cam-toggle', { from: currentUserId, enabled: showLocalVideo });
             });
 
             document.getElementById('share-screen').addEventListener('click', async () => {
-                const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-                const screenTrack = screenStream.getVideoTracks()[0];
+                try {
+                    const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+                    const screenTrack = screenStream.getVideoTracks()[0];
+                    screenSharing = true;
 
-                Object.values(peers).forEach(pc => {
-                    const sender = pc.getSenders().find(s => s.track?.kind === 'video');
-                    sender?.replaceTrack(screenTrack);
-                });
-
-                localVideo.srcObject = screenStream;
-                localVideo.classList.remove('hidden');
-                localAvatar.classList.add('hidden');
-
-                screenTrack.onended = () => {
-                    const camTrack = localStream.getVideoTracks()[0];
                     Object.values(peers).forEach(pc => {
                         const sender = pc.getSenders().find(s => s.track?.kind === 'video');
-                        sender?.replaceTrack(camTrack);
+                        sender?.replaceTrack(screenTrack);
                     });
-                    localVideo.srcObject = localStream;
-                    localVideo.classList.toggle('hidden', !camEnabled);
-                    localAvatar.classList.toggle('hidden', camEnabled);
-                };
+
+                    localVideo.srcObject = screenStream;
+                    localVideo.classList.remove('hidden');
+                    localAvatar.classList.add('hidden');
+                    channel.whisper('cam-toggle', { from: currentUserId, enabled: true });
+
+                    screenTrack.onended = () => {
+                        screenSharing = false;
+                        const camTrack = localStream.getVideoTracks()[0];
+                        Object.values(peers).forEach(pc => {
+                            const sender = pc.getSenders().find(s => s.track?.kind === 'video');
+                            sender?.replaceTrack(camTrack);
+                        });
+                        localVideo.srcObject = localStream;
+                        localVideo.classList.toggle('hidden', !camEnabled);
+                        localAvatar.classList.toggle('hidden', camEnabled);
+                        channel.whisper('cam-toggle', { from: currentUserId, enabled: camEnabled });
+                    };
+                } catch (err) {
+                    // User cancelled screen share prompt
+                }
             });
 
             const leaveHuddle = () => {

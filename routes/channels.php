@@ -38,10 +38,12 @@ Broadcast::channel('lobby.{lobbyId}', function ($user, $lobbyId) {
 
     return $allowed ? ['id' => $user->id, 'name' => $user->name] : false;
 });
-Broadcast::channel('huddle.{channelId}', function ($user,$channelId) {
-    // Add your channel membership check here if needed
+Broadcast::channel('huddle.{channelId}', function ($user, $channelId) {
+    $user->loadMissing('profile');
+
     return [
-        'id' => $user->id,
-        'name' => $user->name,
+        'id'     => $user->id,
+        'name'   => $user->name,
+        'avatar' => $user->avatar_url,
     ];
 });
