@@ -1,40 +1,54 @@
 <x-app-layout>
-    <div class="bg-slate-950 min-h-screen text-stone-100 flex flex-col items-center justify-center p-4">
+    @php
+        $exitUrl = url()->previous() !== url()->current()
+            ? url()->previous()
+            : route('dashboard'); // Replace with your channel route, e.g., route('channels.show', $channelId)
+    @endphp
 
-        {{-- Hidden Waiting Audio Track --}}
-        <audio id="huddle-audio" src="{{ asset('sounds/Huddle.mp3') }}" preload="auto"></audio>
+    {{-- Main Background: #F7F7F5 | Primary Text: #242524 --}}
+    <div class="bg-[#F7F7F5] min-h-screen text-[#242524] flex flex-col items-center justify-center p-4">
 
-        <div class="w-full max-w-5xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col h-[80vh]">
+        <audio id="huddle-audio" src="{{ asset('sounds/Huddle.mp3') }}" loop preload="auto"></audio>
+
+        {{-- Surface: #FFFFFF | Border: #E1E1DE --}}
+        <div class="w-full max-w-5xl bg-[#FFFFFF] border border-[#E1E1DE] rounded-2xl shadow-sm overflow-hidden flex flex-col h-[82vh]">
 
             {{-- Header --}}
-            <div class="px-6 py-4 bg-slate-900/50 border-b border-slate-800 flex items-center justify-between">
-                <div>
-                    <h2 class="text-sm font-bold text-white flex items-center gap-2">
-                        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                        Live Channel Huddle
-                    </h2>
-                    <p class="text-xs text-stone-400 mt-0.5">
-                        Channel ID:
-                        <span class="text-indigo-400 font-mono">#{{ $channelId }}</span>
-                    </p>
+            <div class="px-6 py-4 bg-[#FFFFFF] border-b border-[#E1E1DE] flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    {{-- Success Badge: #E8F5EC bg / #4CAF72 dot --}}
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#E8F5EC] text-[#242524] text-xs font-semibold">
+                        <span class="w-2 h-2 rounded-full bg-[#4CAF72] animate-pulse"></span>
+                        Live
+                    </span>
+
+                    <div>
+                        <h2 class="text-sm font-bold text-[#242524] leading-tight">
+                            Channel Huddle
+                        </h2>
+                        <p class="text-xs text-[#747674] mt-0.5">
+                            Channel <span class="text-[#4E83C4] font-mono font-medium">#{{ $channelId }}</span>
+                        </p>
+                    </div>
                 </div>
 
-                <a href="{{ url()->previous() }}"
-                   class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-stone-300 text-xs font-bold rounded-xl transition-all">
+                {{-- Secondary Action Button: #F4F4F2 bg, #E1E1DE border, #EEEEEC hover --}}
+                <a href="{{ $exitUrl }}" id="leave-btn"
+                   class="px-4 py-2 bg-[#F4F4F2] hover:bg-[#EEEEEC] active:bg-[#E5E5E2] border border-[#E1E1DE] text-[#242524] text-xs font-semibold rounded-xl transition-colors">
                     ← Back to Chat
                 </a>
             </div>
 
-            {{-- Video Area --}}
-            <div class="flex-1 bg-slate-950 relative">
+            {{-- Video Area (Soft Black #202120 fits your palette without harsh #000 contrast) --}}
+            <div class="flex-1 bg-[#202120] relative">
                 <div id="jitsi-container" class="w-full h-full"></div>
 
-                {{-- Waiting Overlay --}}
+                {{-- Non-blocking Floating Waiting Pill --}}
                 <div id="waiting-status"
-                     class="hidden absolute inset-0 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm">
-                    <div class="bg-slate-900/90 border border-slate-800 px-4 py-2.5 rounded-xl flex items-center gap-3 shadow-lg">
-                        <div class="w-4 h-4 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
-                        <span class="text-xs font-medium text-stone-300">
+                     class="hidden pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-10">
+                    <div class="bg-[#FFFFFF]/95 border border-[#E1E1DE] px-4 py-2 rounded-full flex items-center gap-2.5 shadow-md backdrop-blur-sm">
+                        <span class="w-3.5 h-3.5 border-2 border-[#4E83C4] border-t-transparent rounded-full animate-spin"></span>
+                        <span class="text-xs font-medium text-[#242524]">
                             Waiting for others to join...
                         </span>
                     </div>
@@ -45,127 +59,73 @@
     </div>
 
     <script src="https://meet.jit.si/external_api.js"></script>
-
     <script>
         document.addEventListener('DOMContentLoaded', () => {
-
-            const domain = "meet.jit.si";
             const channelId = @json($channelId);
-            const userName = @json(auth()->user()->name ?? 'Team Member');
+            const userName  = @json(auth()->user()->name ?? 'Team Member');
+            const exitUrl   = @json($exitUrl);
 
-            const audio = document.getElementById('huddle-audio');
-            const waitingStatus = document.getElementById('waiting-status');
+            const audio         = document.getElementById('huddle-audio');
+            const waitingBanner = document.getElementById('waiting-status');
+            let isWaiting       = false;
 
-            let audioUnlocked = false;
-            let waitingActive = false;
+            const syncWaitingState = (alone) => {
+                isWaiting = alone;
+                waitingBanner.classList.toggle('hidden', !alone);
 
-            // ---------------------------
-            // 🔊 AUDIO UNLOCK (IMPORTANT)
-            // ---------------------------
-            function unlockAudio() {
-                if (audioUnlocked || !audio) return;
+                if (alone) {
+                    audio?.play().catch(() => {});
+                } else if (audio) {
+                    audio.pause();
+                    audio.currentTime = 0;
+                }
+            };
 
-                audio.play()
-                    .then(() => {
-                        audio.pause();
-                        audio.currentTime = 0;
-                        audioUnlocked = true;
-                        console.log("🔊 Audio unlocked");
-                    })
-                    .catch(() => {});
+            ['click', 'keydown'].forEach(evt => {
+                document.addEventListener(evt, () => {
+                    if (isWaiting && audio?.paused) {
+                        audio.play().catch(() => {});
+                    }
+                }, { once: true });
+            });
 
-            }
-
-            document.addEventListener('click', unlockAudio, { once: true });
-            document.addEventListener('keydown', unlockAudio, { once: true });
-
-            // ---------------------------
-            // JITSI INIT
-            // ---------------------------
-            const api = new JitsiMeetExternalAPI(domain, {
+            const api = new JitsiMeetExternalAPI('meet.jit.si', {
                 roomName: `LobbyHuddle-Channel-${channelId}`,
-                width: "100%",
-                height: "100%",
-                parentNode: document.getElementById("jitsi-container"),
+                width: '100%',
+                height: '100%',
+                parentNode: document.getElementById('jitsi-container'),
                 userInfo: { displayName: userName },
-
                 configOverwrite: {
                     startWithAudioMuted: false,
                     startWithVideoMuted: true,
                     prejoinPageEnabled: false,
-                    disableWelcomePage: true
+                    disableWelcomePage: true,
                 },
-
                 interfaceConfigOverwrite: {
                     TOOLBAR_BUTTONS: [
-                        'microphone',
-                        'camera',
-                        'desktop',
-                        'fullscreen',
-                        'chat',
-                        'hangup',
-                        'raisehand'
+                        'microphone', 'camera', 'desktop',
+                        'fullscreen', 'chat', 'hangup', 'raisehand'
                     ]
                 }
             });
 
-            // ---------------------------
-            // 🔥 EVENT-BASED LOGIC (NO POLLING)
-            // ---------------------------
+            const evaluateParticipants = () => {
+                syncWaitingState(api.getNumberOfParticipants() <= 1);
+            };
 
-            function startWaiting() {
-                if (waitingActive) return;
-                waitingActive = true;
-
-                waitingStatus.classList.remove('hidden');
-
-                if (audioUnlocked && audio) {
-                    audio.loop = true;
-                    audio.play().catch(() => {});
+            api.addEventListeners({
+                videoConferenceJoined: evaluateParticipants,
+                participantJoined: evaluateParticipants,
+                participantLeft: evaluateParticipants,
+                videoConferenceLeft: () => {
+                    syncWaitingState(false);
+                    window.location.href = exitUrl;
                 }
-            }
-
-            function stopWaiting() {
-                waitingActive = false;
-                waitingStatus.classList.add('hidden');
-
-                if (audio) {
-                    audio.pause();
-                    audio.currentTime = 0;
-                }
-            }
-
-            function checkState() {
-                const count = api.getNumberOfParticipants();
-
-                if (count <= 1) {
-                    startWaiting();
-                } else {
-                    stopWaiting();
-                }
-            }
-
-            // Initial check after join
-            setTimeout(checkState, 3000);
-
-            // Jitsi real-time events
-            api.addEventListener('participantJoined', () => {
-                stopWaiting();
             });
 
-            api.addEventListener('participantLeft', () => {
-                setTimeout(checkState, 1000);
+            document.getElementById('leave-btn').addEventListener('click', () => {
+                api.dispose();
             });
-
-            api.addEventListener('videoConferenceJoined', () => {
-                setTimeout(checkState, 1500);
-            });
-
-            api.addEventListener('videoConferenceLeft', () => {
-                stopWaiting();
-                window.location.href = "{{ url()->previous() }}";
-            });
-
         });
     </script>
 </x-app-layout>
