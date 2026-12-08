@@ -40,17 +40,64 @@
         @media (prefers-reduced-motion: reduce) { .modal-panel { animation: none; } }
     </style>
 
+    @php
+        $totalTasks = collect($lobby->tasks)->count();
+        $doneTasks = collect($lobby->tasks)->where('status', 'done')->count();
+        $completionPercent = $totalTasks > 0 ? round(($doneTasks / $totalTasks) * 100) : 0;
+
+        // Include owner + members so you can always assign tasks to yourself
+        $boardMembers = $assignableMembers ?? collect($lobby->members)
+            ->push($lobby->owner)
+            ->filter()
+            ->unique('id')
+            ->values();
+    @endphp
+
     <div class="mx-auto flex w-full max-w-[1600px] flex-col px-4 py-5 pb-12 sm:px-6">
 
         {{-- ===================== HEADER ===================== --}}
         <header class="mb-5 flex shrink-0 flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
                 <a href="{{ route('chat.index', ['lobby' => $lobby->id]) }}"
                    class="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-(--border) bg-(--surface) px-3.5 text-sm font-semibold text-(--text) transition hover:bg-(--hover)">
-                    ← Back to Chat Lobby
+                    ← Back to Lobby
                 </a>
                 <h1 class="mt-3 truncate text-2xl font-extrabold tracking-tight text-(--black) sm:text-3xl">{{ $lobby->name }} <span class="font-semibold text-(--muted)">— Workspace</span></h1>
-                <p class="mt-1 text-sm text-(--text-2)">Focus target: <span class="font-semibold text-(--text)">{{ $lobby->project_goal }}</span></p>
+                <p class="mt-1 text-sm text-(--text-2)">Goal: <span class="font-semibold text-(--text)">{{ $lobby->project_goal }}</span></p>
+
+                {{-- LIVE COMPLETION PROGRESS --}}
+                <div class="mt-5 w-full max-w-md">
+                    <div class="mb-2 flex items-center justify-between">
+                        <div class="flex flex-col gap-0.5">
+                            <span class="text-xs font-semibold uppercase tracking-widest text-(--muted)">
+                                Project progress
+                            </span>
+                            <span id="progress-text" class="text-xs font-medium text-(--text-2)">
+                                {{ $doneTasks }} of {{ $totalTasks }} tasks completed
+                            </span>
+                        </div>
+
+                        <span class="font-mono text-sm font-bold text-(--black)">
+                            <span id="progress-percent">{{ $completionPercent }}</span>%
+                        </span>
+                    </div>
+
+                    <div
+                        id="progress-container"
+                        class="h-2.5 w-full overflow-hidden rounded-full bg-(--selected)"
+                        role="progressbar"
+                        aria-label="Project completion"
+                        aria-valuemin="0"
+                        aria-valuemax="100"
+                        aria-valuenow="{{ $completionPercent }}"
+                    >
+                        <div
+                            id="progress-bar-fill"
+                            class="h-full rounded-full bg-(--btn) transition-[width] duration-500 ease-out"
+                            style="width: {{ $completionPercent }}%"
+                        ></div>
+                    </div>
+                </div>
             </div>
 
             <div class="flex items-center gap-2.5">
@@ -60,7 +107,7 @@
                 </button>
                 <button onclick="openNewTaskModal()" class="t-btn t-btn-primary flex-1 sm:flex-none">
                     <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>
-                    Add New Task
+                    Add Task
                 </button>
             </div>
         </header>
@@ -73,13 +120,13 @@
                 <div class="mb-3 border-b border-(--border) pb-3">
                     <h3 class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-(--text-2)">
                         <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a4 4 0 013-3.87m6-6.13a4 4 0 11-8 0 4 4 0 018 0zm6 2a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
-                        Lobby Partners
+                        Team Members
                     </h3>
-                    <p class="mt-1 hidden text-xs leading-relaxed text-(--muted) xl:block">Drag a partner onto a task card to assign them instantly.</p>
+                    <p class="mt-1 hidden text-xs leading-relaxed text-(--muted) xl:block">Drag a member onto a task to assign them.</p>
                 </div>
 
                 <div class="no-scrollbar flex gap-2 overflow-x-auto xl:max-h-[calc(100dvh-15rem)] xl:flex-col xl:overflow-y-auto xl:overflow-x-visible">
-                    @foreach($lobby->members as $member)
+                    @foreach($boardMembers as $member)
                         <div
                             draggable="true"
                             ondragstart="dragMember(event, '{{ $member->id }}', {{ \Illuminate\Support\Js::from($member->name) }})"
@@ -90,7 +137,9 @@
                                 {{ substr($member->name, 0, 2) }}
                             </div>
                             <div class="min-w-0 flex-1">
-                                <p class="truncate text-sm font-bold text-(--text)">{{ $member->name }}</p>
+                                <p class="truncate text-sm font-bold text-(--text)">
+                                    {{ $member->name }} {{ $member->id === auth()->id() ? '(You)' : '' }}
+                                </p>
                                 <span class="font-mono text-[11px] text-(--muted)">ID: {{ $member->id }}</span>
                             </div>
                             <svg class="hidden h-4 w-4 shrink-0 text-(--muted) transition group-hover:text-(--text) xl:block" fill="currentColor" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg>
@@ -120,16 +169,16 @@
                     </div>
                 </div>
 
-                {{-- Column: In Progress --}}
+                {{-- Column: In Progress (uses 'progress' to match DB enum) --}}
                 <div class="t-card flex w-[86%] shrink-0 snap-start flex-col p-4 sm:w-[48%] lg:w-auto">
                     <div class="mb-3 flex shrink-0 items-center justify-between border-b border-(--border) pb-3">
                         <span class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-(--text-2)">
                             <span class="h-2 w-2 rounded-full bg-(--info)"></span> In Progress
                         </span>
-                        <span id="count-in_progress" class="rounded-full bg-(--info-bg) px-2.5 py-0.5 font-mono text-xs font-bold text-(--info)">{{ collect($lobby->tasks)->where('status', 'in_progress')->count() }}</span>
+                        <span id="count-progress" class="rounded-full bg-(--info-bg) px-2.5 py-0.5 font-mono text-xs font-bold text-(--info)">{{ collect($lobby->tasks)->where('status', 'progress')->count() }}</span>
                     </div>
-                    <div id="col-in_progress" class="min-h-[250px] flex-1 space-y-3 rounded-xl transition-colors duration-150" ondragover="allowColumnDrop(event)" ondragleave="leaveColumnDrop(event)" ondrop="dropTaskOnColumn(event, 'in_progress')">
-                        @foreach(collect($lobby->tasks)->where('status', 'in_progress') as $task)
+                    <div id="col-progress" class="min-h-[250px] flex-1 space-y-3 rounded-xl transition-colors duration-150" ondragover="allowColumnDrop(event)" ondragleave="leaveColumnDrop(event)" ondrop="dropTaskOnColumn(event, 'progress')">
+                        @foreach(collect($lobby->tasks)->where('status', 'progress') as $task)
                             @include('task.card', ['task' => $task])
                         @endforeach
                     </div>
@@ -158,7 +207,7 @@
                         <svg class="h-4 w-4 text-(--text-2)" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3M4 11h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z" /></svg>
                         July 2026
                     </h2>
-                    <span class="rounded-full bg-(--info-bg) px-2.5 py-1 text-[11px] font-bold text-(--info)">Timeline drops</span>
+                    <span class="rounded-full bg-(--info-bg) px-2.5 py-1 text-[11px] font-bold text-(--info)">Drag to schedule</span>
                 </div>
 
                 <div class="grid grid-cols-7 border-b border-(--border) py-2 text-center text-[11px] font-bold uppercase tracking-wide text-(--muted)">
@@ -206,7 +255,7 @@
 
         <div class="modal-panel relative w-full max-w-md rounded-t-3xl border border-(--border) bg-(--surface) p-6 shadow-2xl sm:rounded-3xl">
             <div class="mx-auto mb-4 h-1 w-10 rounded-full bg-(--selected) sm:hidden"></div>
-            <h3 id="modal-title" class="mb-5 text-lg font-bold tracking-tight text-(--black)">Create New Board Task</h3>
+            <h3 id="modal-title" class="mb-5 text-lg font-bold tracking-tight text-(--black)">Create Task</h3>
 
             <form id="task-form" method="POST" class="space-y-4">
                 @csrf
@@ -214,14 +263,16 @@
 
                 <div>
                     <label class="mb-1.5 block text-xs font-bold uppercase tracking-wider text-(--text-2)">Title</label>
-                    <input type="text" name="title" id="form-title" required class="t-field" placeholder="Provide distinct task objective...">
+                    <input type="text" name="title" id="form-title" required class="t-field" placeholder="Enter task title">
                 </div>
                 <div>
-                    <label class="mb-1.5 block text-xs font-bold uppercase tracking-wider text-(--text-2)">Assigned Member</label>
+                    <label class="mb-1.5 block text-xs font-bold uppercase tracking-wider text-(--text-2)">Assigned to</label>
                     <select name="user_id" id="form-user-id" required class="t-field">
-                        <option value="">Select a verified partner...</option>
-                        @foreach($lobby->members as $member)
-                            <option value="{{ $member->id }}">{{ $member->name }}</option>
+                        <option value="">Select a team member</option>
+                        @foreach($boardMembers as $member)
+                            <option value="{{ $member->id }}" @selected($member->id === auth()->id())>
+                                {{ $member->name }} {{ $member->id === auth()->id() ? '(You)' : '' }}
+                            </option>
                         @endforeach
                     </select>
                 </div>
@@ -233,7 +284,6 @@
         </div>
     </div>
 
-    {{-- Frontend Interaction State Engine --}}
     <script>
         let activeDragType = null;
         let draggedData = {};
@@ -247,7 +297,6 @@
             toggleText.innerText = isCollapsed ? "Hide Calendar" : "Show Calendar";
         }
 
-        // Start collapsed only on phones/tablets (stacked layout) so the board comes first
         if (window.matchMedia('(max-width: 1023px)').matches) {
             toggleCalendarSidebar();
         }
@@ -300,13 +349,42 @@
         }
 
         function updateColumnCounters() {
-            ['todo', 'in_progress', 'done'].forEach(status => {
+            let totalTasks = 0;
+            let doneTasks = 0;
+
+            ['todo', 'progress', 'done'].forEach(status => {
                 const column = document.getElementById(`col-${status}`);
                 const counter = document.getElementById(`count-${status}`);
                 if (column && counter) {
-                    counter.innerText = column.children.length;
+                    const count = column.children.length;
+                    counter.innerText = count;
+                    totalTasks += count;
+                    if (status === 'done') {
+                        doneTasks = count;
+                    }
                 }
             });
+
+            const percent = totalTasks > 0
+                ? Math.round((doneTasks / totalTasks) * 100)
+                : 0;
+
+            const fill = document.getElementById('progress-bar-fill');
+            const text = document.getElementById('progress-text');
+            const pct = document.getElementById('progress-percent');
+            const container = document.getElementById('progress-container');
+
+            if (fill) fill.style.width = `${percent}%`;
+
+            if (text) {
+                text.innerText = `${doneTasks} of ${totalTasks} tasks completed`;
+            }
+
+            if (pct) pct.innerText = percent;
+
+            if (container) {
+                container.setAttribute('aria-valuenow', percent);
+            }
         }
 
         // 3. MEMBER DRAG & DROP
@@ -357,24 +435,23 @@
                 }
             }
 
-            // FIX: Send via PUT to your general update route and include a spoofed header or method parameter
             try {
                 const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
                 await fetch(`/tasks/${taskId}`, {
-                    method: 'POST', // standard HTML wrapper behavior
+                    method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
-                        'Accept': 'application/json', // Force laravel to handle it as JSON response
+                        'Accept': 'application/json',
                         'X-CSRF-TOKEN': csrfToken || '',
                         'X-Requested-With': 'XMLHttpRequest'
                     },
                     body: JSON.stringify({
-                        _method: 'PUT', // Spoof the PUT method for Laravel's Route::put
+                        _method: 'PUT',
                         user_id: memberId
                     })
                 });
             } catch (err) {
-                console.error("Communication failure synchronizing mutations:", err);
+                console.error("Failed to sync task assignment:", err);
             }
         }
 
@@ -399,7 +476,6 @@
             const card = document.getElementById(`task-card-${taskId}`);
             if (!card) return;
 
-            // Remove existing calendar marker if any
             const existingMarker = document.getElementById(`cal-marker-${taskId}`);
             if (existingMarker) existingMarker.remove();
 
@@ -413,18 +489,18 @@
             await sendStateMutation(`/tasks/${taskId}/due-date`, { due_date: targetDate });
         }
 
-        // 5. MODAL ACTIONS (CREATE & EDIT TRELLO STYLE)
+        // 5. MODAL ACTIONS (CREATE & EDIT)
         function openNewTaskModal() {
-            document.getElementById('modal-title').innerText = "Create New Board Task";
+            document.getElementById('modal-title').innerText = "Create Task";
             document.getElementById('task-form').action = "{{ route('lobbies.tasks.store', $lobby->id) }}";
             document.getElementById('form-method').value = "POST";
             document.getElementById('form-title').value = "";
-            document.getElementById('form-user-id').value = "";
+            document.getElementById('form-user-id').value = "{{ auth()->id() }}";
             document.getElementById('task-modal').classList.remove('hidden');
         }
 
         function openEditTaskModal(taskId, currentTitle, currentUserId) {
-            document.getElementById('modal-title').innerText = "Edit Task Properties";
+            document.getElementById('modal-title').innerText = "Edit Task";
             document.getElementById('task-form').action = `/tasks/${taskId}`;
             document.getElementById('form-method').value = "PUT";
             document.getElementById('form-title').value = currentTitle;
@@ -438,7 +514,7 @@
 
         // 6. DELETE ACTION
         async function deleteTaskInline(taskId) {
-            if (!confirm('Are you sure you want to permanently delete this task card?')) return;
+            if (!confirm('Delete this task? This cannot be undone.')) return;
 
             const card = document.getElementById(`task-card-${taskId}`);
             const marker = document.getElementById(`cal-marker-${taskId}`);
@@ -458,7 +534,7 @@
                     body: new URLSearchParams({ '_method': 'DELETE' })
                 });
             } catch (err) {
-                console.error("Failed to delete task resource:", err);
+                console.error("Failed to delete task:", err);
             }
         }
 
@@ -470,13 +546,14 @@
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
+                        'Accept': 'application/json',
                         'X-CSRF-TOKEN': csrfToken || '',
                         'X-Requested-With': 'XMLHttpRequest'
                     },
                     body: JSON.stringify(payload)
                 });
             } catch (err) {
-                console.error("Communication failure synchronizing mutations:", err);
+                console.error("Failed to sync task update:", err);
             }
         }
     </script>
