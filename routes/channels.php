@@ -38,3 +38,10 @@ Broadcast::channel('lobby.{lobbyId}', function ($user, $lobbyId) {
 
     return $allowed ? ['id' => $user->id, 'name' => $user->name] : false;
 });
+Broadcast::channel('huddle.{channelId}', function ($user,$channelId) {
+    // Add your channel membership check here if needed
+    return [
+        'id' => $user->id,
+        'name' => $user->name,
+    ];
+});
