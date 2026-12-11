@@ -126,4 +126,17 @@ protected static function boot()
         $user->lobbies()->detach();
     });
 }
+// Add inside app/Models/User.php
+public function getAvatarUrlAttribute(): ?string
+{
+    $path = $this->profile?->avatar; // Change 'avatar' to your actual Profile column name if different
+
+    if (! $path) {
+        return null;
+    }
+
+    return str_starts_with($path, 'http')
+        ? $path
+        : asset('storage/' . ltrim($path, '/'));
+}
 }

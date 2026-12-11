@@ -53,5 +53,23 @@ class Lobby extends Model
     {
         return $this->hasMany(Task::class);
     }
-    
+    // app/Models/Lobby.php
+
+public function canAccessChat(?int $userId): bool
+{
+    if (!$userId) {
+        return false;
+    }
+
+    // 1. The lobby owner always has access
+    if ($this->owner_id === $userId) {
+        return true;
+    }
+
+    // 2. Only members approved/accepted by the lobby owner have access
+    return $this->members()
+        ->where('users.id', $userId)
+        ->whereIn('lobby_members.status', ['accepted', 'approved'])
+        ->exists();
+}
 }

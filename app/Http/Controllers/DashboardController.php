@@ -9,119 +9,298 @@ use Illuminate\Http\Request;
 class DashboardController extends Controller
 {
     /**
+     * Number of nearest lobby candidates to recommend.
+     */
+    private const RECOMMENDATION_K = 3;
+
+    /**
      * Display the unified dashboard workflow space.
      */
     public function index(Request $request)
     {
         $user = auth()->user();
+
+        /*
+        |--------------------------------------------------------------------------
+        | 1. User Initialization
+        |--------------------------------------------------------------------------
+        */
+
         $ownedLobbyCount = $user->ownedLobbies()->count();
-        
-        // Ensure user profile record initialization exists
+
+        // Ensure the user's profile exists.
         if (!$user->profile) {
             $user->profile()->create();
         }
 
-        // Radar Scan: Fetch current user's attribute tags cleanly by array values
-        $userInterestIds = $user->interests()->pluck('interests.id')->toArray();
+        // Retrieve the current user's unique interest IDs.
+        $userInterestIds = $user->interests()
+            ->pluck('interests.id')
+            ->unique()
+            ->values()
+            ->toArray();
 
-        $search = $request->input('search');
+        $userInterestCount = count($userInterestIds);
+
+        // Dashboard filters.
+        $search = trim((string) $request->input('search', ''));
         $interestId = $request->input('interest');
 
-        // 1. Build Base Filterable Query Stack
-        $baseQuery = Lobby::has('owner')->with([
-            'owner', 
-            'interests', 
-            'members' => function ($query) {
-                $query->with('profile');
-            }
-        ]);
+        /*
+        |--------------------------------------------------------------------------
+        | 2. Recommendation Engine
+        |--------------------------------------------------------------------------
+        |
+        | Jaccard Similarity:
+        | J(A,B) = |A ∩ B| / |A ∪ B|
+        |
+        | Jaccard Distance:
+        | D(A,B) = 1 - J(A,B)
+        |
+        | The system selects the K nearest lobby candidates
+        | based on their Jaccard distances.
+        |
+        */
 
-        // 2. Separate recommendations logic completely BEFORE applying search/filter state mutations
-        // This stops search terms from breaking your recommendation feeds!
-        $recommendedQuery = Lobby::has('owner')
-            ->where('owner_id', '!=', $user->id)
-            ->with(['owner', 'interests']);
+        $recommendedLobbies = collect();
 
-        if (!empty($userInterestIds)) {
-            // FIXED: Using whereHas on the relationship to match pivot associations cleanly
-            $recommendedQuery->withCount(['interests as matching_score' => function ($query) use ($userInterestIds) {
-                $query->whereIn('interest_id', $userInterestIds); // Match pivot foreign key column name
-            }]);
+        // Only generate recommendations if the user has selected interests.
+        if ($userInterestCount > 0) {
+
+            $recommendedLobbies = Lobby::has('owner')
+
+                // Exclude the current user's own lobbies.
+                ->where('owner_id', '!=', $user->id)
+
+                // Load lobby relationships.
+                ->with([
+                    'owner',
+                    'interests'
+                ])
+
+                // Calculate intersection and lobby interest count.
+                ->withCount([
+
+                    // Number of shared interests.
+                    'interests as matching_interest_count' => function ($query) use ($userInterestIds) {
+
+                        $query->whereIn('interests.id', $userInterestIds);
+
+                    },
+
+                    // Total interests belonging to the lobby.
+                    'interests as total_interest_count'
+
+                ])
+
+                // Keep newest lobbies first when scores are equal.
+                ->orderByDesc('created_at')
+
+                ->get()
+
+                // Calculate Jaccard Similarity and Distance.
+                ->map(function ($lobby) use ($userInterestCount) {
+
+                    // Intersection: shared interests.
+                    $intersection = (int) $lobby->matching_interest_count;
+
+                    // Number of interests belonging to this lobby.
+                    $lobbyInterestCount = (int) $lobby->total_interest_count;
+
+                    // Union = A + B - Intersection.
+                    $union = $userInterestCount
+                           + $lobbyInterestCount
+                           - $intersection;
+
+                    // Calculate Jaccard Similarity.
+                    $jaccardScore = $union > 0
+                        ? $intersection / $union
+                        : 0;
+
+                    // Calculate Jaccard Distance.
+                    $jaccardDistance = 1 - $jaccardScore;
+
+                    // Store recommendation metrics.
+                    $lobby->jaccard_score = round($jaccardScore, 4);
+
+                    $lobby->jaccard_distance = round($jaccardDistance, 4);
+
+                    // Convert similarity into percentage.
+                    $lobby->match_percentage = round(
+                        $jaccardScore * 100,
+                        1
+                    );
+
+                    return $lobby;
+                })
+
+                // Exclude lobbies without shared interests.
+                ->filter(function ($lobby) {
+
+                    return $lobby->jaccard_score > 0;
+
+                })
+
+                // Sort by smallest distance.
+                // Smaller distance means greater similarity.
+                ->sortBy('jaccard_distance')
+
+                // Select the three nearest candidates.
+                ->take(self::RECOMMENDATION_K)
+
+                ->values();
         }
 
-        $recommendedLobbies = $recommendedQuery
-            ->orderBy('matching_score', 'desc')
-            ->orderBy('created_at', 'desc')
-            ->take(3)
-            ->get()
-            ->map(function ($lobby) {
-                // If there are no interests matching, ensure it defaults safely to 0
-                $score = $lobby->matching_score ?? 0;
-                $percentage = $score * 20; 
-                $lobby->match_percentage = min($percentage, 100); 
-                return $lobby;
-            });
+        /*
+        |--------------------------------------------------------------------------
+        | 3. Global Dashboard Search and Interest Filters
+        |--------------------------------------------------------------------------
+        |
+        | These filters affect the regular discovery feed.
+        | Recommendations remain independent of search filters.
+        |
+        */
 
-        // 3. Apply general dashboard global searching to the regular feed arrays
-        if ($search) {
-            $baseQuery->where(function ($q) use ($search) {
-                $q->where('name', 'LIKE', "%{$search}%")
-                  ->orWhere('description', 'LIKE', "%{$search}%")
-                  ->orWhere('project_goal', 'LIKE', "%{$search}%");
+        $baseQuery = Lobby::has('owner')
+            ->with([
+                'owner',
+                'interests',
+                'members' => function ($query) {
+
+                    $query->with('profile');
+
+                }
+            ]);
+
+        // Search by lobby name, description, or project goal.
+        if ($search !== '') {
+
+            $baseQuery->where(function ($query) use ($search) {
+
+                $query->where('name', 'LIKE', "%{$search}%")
+                    ->orWhere('description', 'LIKE', "%{$search}%")
+                    ->orWhere('project_goal', 'LIKE', "%{$search}%");
+
             });
         }
 
+        // Filter by selected interest.
         if ($interestId) {
-            $baseQuery->whereHas('interests', function ($q) use ($interestId) {
-                $q->where('interests.id', $interestId);
+
+            $baseQuery->whereHas('interests', function ($query) use ($interestId) {
+
+                $query->where('interests.id', $interestId);
+
             });
         }
 
-        // 4. Fetch Freshly Discovered Guilds (Global Feed using mutated base constraints)
+        /*
+        |--------------------------------------------------------------------------
+        | 4. Newest Lobbies
+        |--------------------------------------------------------------------------
+        |
+        | Fetch the latest six lobbies using dashboard filters.
+        |
+        */
+
         $newestLobbies = (clone $baseQuery)
             ->latest()
             ->take(6)
             ->get();
 
-        // 5. Fetch User's Active Parties & Connected Roster Nodes
+        /*
+        |--------------------------------------------------------------------------
+        | 5. User's Joined Lobbies
+        |--------------------------------------------------------------------------
+        |
+        | Retrieve lobbies where the current user has an accepted
+        | or approved membership.
+        |
+        */
+
         $joinedLobbies = Lobby::has('owner')
-            ->whereHas('members', function ($q) use ($user) {
-                $q->where('lobby_members.user_id', $user->id)
-                  ->whereIn('lobby_members.status', ['accepted', 'approved']);
+
+            ->whereHas('members', function ($query) use ($user) {
+
+                $query->where('lobby_members.user_id', $user->id)
+                    ->whereIn('lobby_members.status', [
+                        'accepted',
+                        'approved'
+                    ]);
+
             })
+
             ->with([
                 'owner',
                 'interests',
+
                 'members' => function ($query) {
+
                     $query->with('profile');
+
                 }
             ])
+
             ->get();
 
-        // 6. Fetch incoming applications using explicit pivot intermediate extraction loaders
+        /*
+        |--------------------------------------------------------------------------
+        | 6. Incoming Join Requests
+        |--------------------------------------------------------------------------
+        |
+        | Retrieve pending applications for lobbies owned by the user.
+        |
+        */
+
         $ownedLobbiesWithRequests = Lobby::has('owner')
+
             ->where('owner_id', $user->id)
+
             ->whereHas('members', function ($query) {
+
                 $query->where('lobby_members.status', 'pending');
+
             })
+
             ->with([
                 'interests',
+
                 'members' => function ($query) {
+
                     $query->where('lobby_members.status', 'pending')
-                          ->withPivot('id', 'status', 'created_at')
-                          ->with(['profile', 'portfolios']);
+                        ->withPivot(
+                            'id',
+                            'status',
+                            'created_at'
+                        )
+                        ->with('profile');
+
                 }
             ])
+
             ->get();
 
-        // Fetch global filter tags for search bar support dropdown menus
+        /*
+        |--------------------------------------------------------------------------
+        | 7. Interest Categories
+        |--------------------------------------------------------------------------
+        |
+        | Retrieve all available interest categories for dashboard filters.
+        |
+        */
+
         $allInterests = Interest::all();
 
-        // Return unified collection payload to dashboard blade
+        /*
+        |--------------------------------------------------------------------------
+        | 8. Return Dashboard View
+        |--------------------------------------------------------------------------
+        */
+
         return view('dashboard', compact(
-            'recommendedLobbies', 
-            'newestLobbies', 
-            'joinedLobbies', 
+            'recommendedLobbies',
+            'newestLobbies',
+            'joinedLobbies',
             'ownedLobbyCount',
             'ownedLobbiesWithRequests',
             'allInterests'
