@@ -109,7 +109,7 @@ class DashboardController extends Controller
                 'members' => function ($query) {
                     $query->where('lobby_members.status', 'pending')
                           ->withPivot('id', 'status', 'created_at')
-                          ->with('profile');
+                          ->with(['profile', 'portfolios']);
                 }
             ])
             ->get();

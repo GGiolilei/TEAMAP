@@ -410,14 +410,38 @@ function playNotificationSound() {
                                     </p>
                                 </div>
 
+                                <div class="mt-3 border-t border-(--border) pt-3">
+                                    <p class="text-xs font-bold uppercase tracking-wider text-(--text-2)">Applicant portfolio</p>
+                                    @if($applicant->portfolios->isNotEmpty())
+                                        <ul class="mt-2 space-y-2">
+                                            @foreach($applicant->portfolios as $portfolio)
+                                                <li class="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-(--border) bg-(--surface) px-3 py-2">
+                                                    <span class="truncate text-sm font-medium text-(--text)">{{ $portfolio->title }}</span>
+                                                    @if($portfolio->type === 'pdf' && $portfolio->file_path)
+                                                        <a href="{{ asset('storage/' . $portfolio->file_path) }}" target="_blank" rel="noopener noreferrer" class="shrink-0 text-xs font-semibold text-(--text-2) underline underline-offset-2 hover:text-(--black)">
+                                                            View PDF
+                                                        </a>
+                                                    @elseif($portfolio->type === 'github' && $portfolio->github_url)
+                                                        <a href="{{ $portfolio->github_url }}" target="_blank" rel="noopener noreferrer" class="shrink-0 text-xs font-semibold text-(--text-2) underline underline-offset-2 hover:text-(--black)">
+                                                            View GitHub
+                                                        </a>
+                                                    @endif
+                                                </li>
+                                            @endforeach
+                                        </ul>
+                                    @else
+                                        <p class="mt-1 text-sm text-(--muted)">This applicant has not added a portfolio yet.</p>
+                                    @endif
+                                </div>
+
                                 <div class="mt-3 flex items-stretch gap-2">
-                         <form action="{{ route('membership.update', ['member' => $applicant->pivot->id, 'status' => 'accepted']) }}" method="POST" class="flex-1">
-        @csrf
-        @method('PATCH')
-        <button type="submit" class="d-btn d-btn-primary d-btn-sm w-full !min-h-11">
-            Approve
-        </button>
-    </form>
+                                    <form action="{{ route('membership.update', ['member' => $applicant->pivot->id, 'status' => 'accepted']) }}" method="POST" class="flex-1">
+                                        @csrf
+                                        @method('PATCH')
+                                        <button type="submit" class="d-btn d-btn-primary d-btn-sm w-full !min-h-11">
+                                            Approve
+                                        </button>
+                                    </form>
                                     <form action="{{ route('membership.update', ['member' => $applicant->pivot->id, 'status' => 'rejected']) }}" method="POST" class="flex-1">
                                         @csrf
                                         @method('PATCH')
